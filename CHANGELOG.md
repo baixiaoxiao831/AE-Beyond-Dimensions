@@ -1,5 +1,21 @@
 # AE: Beyond Dimensions · 更新日志 / Changelog
 
+## AE 0.1.38
+
+### 简体中文
+
+- 终端搜索框旁新增可展开的分类栏。点击材料、武器、家具或 Boss 召唤物等图标，即可在当前搜索结果中筛选。切换分类会保留已输入的物品名。
+- 空手右击仓库里的装备聚合格，或点击右下角的加号，可以展开明细。同名同词缀的武器和饰品也能逐件选择、取出或送去重铸。多人终端同样支持展开。
+- 离开重铸页或关闭终端时，重铸栏里的物品会自动归仓，保留词缀和重铸记录。旧存档中留在重铸栏的物品也会归仓。
+- 修复书架等家具重复占用工作方块栏的问题。不同外观但合成功能相同的书架只需安装一个。打开旧存档的终端时，多余的书架会移入仓库。
+
+### English (machine translation)
+
+- Expand the category bar beside the terminal search box to filter the current results by materials, weapons, furniture, boss summons, and more. Switching categories keeps the item name you typed.
+- With an empty cursor, right-click a grouped equipment slot or click its plus sign to expand it. You can select, withdraw, or reforge individual weapons and accessories even when their names and prefixes match. This also works in team terminals.
+- Leaving the reforge page or closing the terminal returns the item to storage with its prefix and reforge history intact. Items left in the reforge slot in older saves are also returned to storage.
+- Fixed bookcases and other furniture taking up duplicate crafting-station slots. One bookcase is enough when different styles provide the same crafting functions. Opening a terminal from an older save moves surplus bookcases to storage.
+
 ## AE 0.1.31
 
 ### 简体中文
