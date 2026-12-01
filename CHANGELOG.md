@@ -1,5 +1,19 @@
 # AE: Beyond Dimensions · 更新日志 / Changelog
 
+## AE 0.1.41
+
+### 简体中文
+
+- 在 AE 工作台左键点击产物格，一次取出一份配方产物到鼠标上。例如，制作一次火把会拿到 3 根。按住左键会按原版节奏逐渐加快，松开即停。鼠标上的物品无法堆叠或剩余空间不足时，会保留材料。
+- 下单时，输入数量后按 Enter 即可查看所有材料。确认材料后，再按一次 Enter 提交订单。
+- 重铸历史重新显示每个词缀的具体加成，例如防御和伤害数值。
+
+### English (machine translation)
+
+- Left-click the output slot on the AE workbench to pick up one recipe batch on your cursor. For example, crafting torches once gives you three. Hold the button to craft progressively faster at the vanilla rate, and release to stop. If the output cannot stack with the item on your cursor or the whole batch will not fit, you keep the ingredients.
+- When placing an order, enter a quantity and press Enter to review all materials. Press Enter again to submit the order.
+- Reforge history once again shows each modifier’s bonuses, including defense and damage values.
+
 ## AE 0.1.38
 
 ### 简体中文
