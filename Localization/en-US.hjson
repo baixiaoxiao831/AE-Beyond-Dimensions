@@ -45,12 +45,12 @@ Mods: {
 
 			ReforgeUpgradeCard: {
 				DisplayName: Reforge Upgrade Card
-				Tooltip: Unlocks random reforging and prefix selection
+				Tooltip: Unlocks random reforging, prefix history, and paid prefix selection
 			}
 
 			ReforgeCard: {
 				DisplayName: Reforge Card
-				Tooltip: Unlocks random reforging at the terminal
+				Tooltip: Unlocks random reforging and free restoration of recorded prefixes
 			}
 
 			MagnetCard: {
@@ -66,6 +66,11 @@ Mods: {
 				ControllerShape: {
 					Label: ME Controller design
 					Tooltip: Select a picture and save to use that design for new controllers. Dimensions are in tiles.
+				}
+
+				ProtectControllerExplosions: {
+					Label: Protect ME controllers from explosions
+					Tooltip: Prevents explosives from directly destroying a controller.
 				}
 
 				MagnetRangeTiles: {

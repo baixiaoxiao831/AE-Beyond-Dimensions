@@ -13,7 +13,7 @@ namespace AEBeyondDimensions;
 public sealed class TerminalSearchSettings : ModPlayer
 {
     public bool Remember { get; private set; }
-    public bool AutoFocus { get; private set; } = true;
+    public bool AutoFocus { get; private set; }
     internal bool UseJei,ClearJei,Sync;
     internal bool HideCoins,HideAmmo,SwapSideColumns;
     internal bool ShowsColumn(bool coins) => coins ? !HideCoins : !HideAmmo;
@@ -52,7 +52,7 @@ public sealed class TerminalSearchSettings : ModPlayer
 
     public override void LoadData(TagCompound tag)
     {
-        Set(tag.GetBool("rememberSearch"),!tag.ContainsKey("autoFocusSearch") || tag.GetBool("autoFocusSearch"));
+        Set(tag.GetBool("rememberSearch"),tag.GetBool("autoFocusSearch"));
         UseJei=tag.GetBool("useJei");ClearJei=tag.GetBool("clearJei");Sync=tag.GetBool("syncJei");
         HideCoins=tag.GetBool("hideCoins");
         HideAmmo=tag.GetBool("hideAmmo");
@@ -69,7 +69,7 @@ public sealed class TerminalSearchSettings : ModPlayer
 
     internal bool Draw(SpriteBatch batch, Rectangle viewport, TerminalMagnet? magnet = null)
     {
-        int height = magnet != null ? 256 : JeiActive ? 381 : 445;
+        int height = magnet != null ? 256 : JeiActive ? 425 : 489;
         float scale = Math.Min(1f, Math.Min((viewport.Width-8)/396f,(viewport.Height-8)/height));
         int left = viewport.Center.X - (int)(198*scale), top = viewport.Center.Y - (int)(height*scale/2);
         Rectangle Box(int x,int y,int w,int h) => new(left+(int)(x*scale),top+(int)(y*scale),
@@ -124,44 +124,39 @@ public sealed class TerminalSearchSettings : ModPlayer
             if (Pressed(Box(14,212,370,32))) LootChestToTerminal=!LootChestToTerminal;
             return !Pressed(back);
         }
-        Option(18,42,TerminalText.Get("置顶自动合成得到的物品"),PinCraft,false,true);
-        Option(18,74,TerminalText.Get("下单产品直达背包"),DeliverToBag,false,true);
-        Option(18,106,TerminalText.Get("允许调用已装备物品"),UseEquipment,false,true);
-        if (Pressed(Box(14,38,370,32))) PinCraft=!PinCraft;
-        if (Pressed(Box(14,70,370,32))) DeliverToBag=!DeliverToBag;
-        if (Pressed(Box(14,102,370,32))) UseEquipment=!UseEquipment;
-        Option(18,138,TerminalText.Get("不显示钱币栏"),HideCoins,false,true);
-        Option(18,170,TerminalText.Get("不显示弹药栏"),HideAmmo,false,true);
-        Option(18,202,TerminalText.Get("对调钱币栏与弹药栏位置"),SwapSideColumns,false,true);
-        if (Pressed(Box(14,134,370,32))) HideCoins=!HideCoins;
-        if (Pressed(Box(14,166,370,32))) HideAmmo=!HideAmmo;
-        if (Pressed(Box(14,198,370,32))) SwapSideColumns=!SwapSideColumns;
-        Label(14,236,TerminalText.Get("搜索框设置"));
+        bool Toggle(int y,string label,bool value,bool enabled=true)
+        {
+            Option(18,y,TerminalText.Get(label),value,false,enabled);
+            return enabled && Pressed(Box(14,y-4,370,32));
+        }
+        Label(14,42,TerminalText.Get("合成与订单"));
+        if(Toggle(68,"置顶自动合成得到的物品",PinCraft)) PinCraft=!PinCraft;
+        if(Toggle(100,"下单产品直达背包",DeliverToBag)) DeliverToBag=!DeliverToBag;
+        if(Toggle(132,"允许调用已装备物品",UseEquipment)) UseEquipment=!UseEquipment;
+        if(Toggle(164,"显示缺失材料清单",ShowMissingList)) ShowMissingList=!ShowMissingList;
+        Label(14,200,TerminalText.Get("背包布局"));
+        if(Toggle(226,"不显示钱币栏",HideCoins)) HideCoins=!HideCoins;
+        if(Toggle(258,"不显示弹药栏",HideAmmo)) HideAmmo=!HideAmmo;
+        if(Toggle(290,"对调钱币栏与弹药栏位置",SwapSideColumns)) SwapSideColumns=!SwapSideColumns;
+        Label(14,326,TerminalText.Get("搜索与联动"));
         bool jei=JeiActive;
-        Option(18,262,TerminalText.Get("使用 AE"),!jei,true,true);
-        Option(190,262,TerminalText.Get("使用 JEI"),jei,true,JeiAvailable);
-        if (Pressed(Box(14,260,165,32))) UseJei=false;
-        if (JeiAvailable && Pressed(Box(186,260,192,32))) UseJei=true;
+        Option(18,352,TerminalText.Get("使用 AE"),!jei,true,true);
+        Option(190,352,TerminalText.Get("使用 JEI"),jei,true,JeiAvailable);
+        if (Pressed(Box(14,348,165,32))) UseJei=false;
+        if (JeiAvailable && Pressed(Box(186,348,192,32))) UseJei=true;
         if (jei)
         {
-            Option(18,305,TerminalText.Get("打开时清除 JEI 搜索框内容"),ClearJei,false,true);
-            if (Pressed(Box(14,301,370,32))) ClearJei=!ClearJei;
+            if(Toggle(388,"打开时清除 JEI 搜索框内容",ClearJei)) ClearJei=!ClearJei;
         }
         else
         {
-            Option(18,305,TerminalText.Get("记住上次进行的搜索"),Remember,false,true);
-            Option(18,337,TerminalText.Get("打开时自动聚焦搜索框"),AutoFocus,false,true);
-            Option(18,369,TerminalText.Get("与 JEI 搜索框内容同步"),Sync,false,JeiAvailable);
-            if (Pressed(Box(14,301,370,32))) Set(!Remember,AutoFocus);
-            if (Pressed(Box(14,333,370,32))) Set(Remember,!AutoFocus);
-            if (JeiAvailable && Pressed(Box(14,365,370,32))) {
+            if(Toggle(388,"记住上次进行的搜索",Remember)) Set(!Remember,AutoFocus);
+            if(Toggle(420,"打开时自动聚焦搜索框",AutoFocus)) Set(Remember,!AutoFocus);
+            if(Toggle(452,"与 JEI 搜索框内容同步",Sync,JeiAvailable)) {
                 Sync=!Sync;
                 if(Sync) ModContent.GetInstance<TerminalSystem>().WriteJei?.Invoke(CurrentQuery);
             }
         }
-        int checklistY = jei ? 337 : 401;
-        Option(18,checklistY,TerminalText.Get("显示缺失材料清单"),ShowMissingList,false,true);
-        if (Pressed(Box(14,checklistY-4,370,32))) ShowMissingList=!ShowMissingList;
         return !Pressed(back);
     }
 }

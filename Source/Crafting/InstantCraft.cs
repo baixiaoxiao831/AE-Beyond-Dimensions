@@ -10,6 +10,7 @@ namespace AEBeyondDimensions;
 internal sealed class InstantCraft : ModSystem
 {
     private static Dictionary<int,Recipe[]> recipes = new();
+    private static Dictionary<Recipe,int[][]> catalogIngredients=new();
     private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Player,Plan> quotes=new();
     private static ProbeMod Owner => ModContent.GetInstance<ProbeMod>();
     internal static bool ExchangeItem(int type)
@@ -27,9 +28,10 @@ internal sealed class InstantCraft : ModSystem
         recipes=Main.recipe.Take(Recipe.numRecipes).Where(r=>r!=null && !r.Disabled && !r.createItem.IsAir && AllowedRecipe(r))
             .GroupBy(r=>r.createItem.type).ToDictionary(g=>g.Key,g=>g.ToArray());
         foreach(var group in recipes.Values)foreach(var recipe in group)RecipeKey(recipe);
+        catalogIngredients=recipes.Values.SelectMany(group=>group).ToDictionary(r=>r,r=>r.requiredItem.Select(i=>Alternatives(r,i.type)).ToArray());
         RegisterProvider();
     }
-    public override void Unload() { recipes.Clear();quotes.Clear();recipeKeys.Clear(); }
+    public override void Unload() { recipes.Clear();catalogIngredients.Clear();quotes.Clear();recipeKeys.Clear(); }
 
     internal static bool Open(Player player,int type)
     {
@@ -127,9 +129,10 @@ internal sealed class InstantCraft : ModSystem
     private static void Add(Dictionary<int,int> dict,int id,int n)
     { if(n!=0) dict[id]=checked(dict.GetValueOrDefault(id)+n); }
 
-    private sealed class Planner(Player player,int resultType, Dictionary<string,string>? route=null, Dictionary<int,int>? reserved=null,IEnumerable<Item>? shared=null)
+    private sealed class Planner(Player player,int resultType, Dictionary<string,string>? route=null, Dictionary<int,int>? reserved=null,IEnumerable<Item>? shared=null,
+        Dictionary<int,int>? counts=null,Dictionary<int,Recipe[]>? candidates=null)
     {
-        private readonly Dictionary<int,int> stock=(shared??InputsFor(player,ContentSamples.ItemsByType[resultType])).GroupBy(i=>i.type).ToDictionary(g=>g.Key,g=>(int)Math.Min(int.MaxValue,g.Sum(i=>(long)i.stack)));
+        private readonly Dictionary<int,int> stock=counts??(shared??InputsFor(player,ContentSamples.ItemsByType[resultType])).GroupBy(i=>i.type).ToDictionary(g=>g.Key,g=>(int)Math.Min(int.MaxValue,g.Sum(i=>(long)i.stack)));
         private int trials;
         internal Plan Build(int target,int count)=>Make(target,count,new(),new(),-1);
         internal Plan BuildMaterial(int target, int count, int parentType) =>
@@ -155,7 +158,7 @@ internal sealed class InstantCraft : ModSystem
         {
             int node=start.Tree.Count;
             start.Tree.Add(new(type,count,parent,false));
-            if (!recipes.TryGetValue(type,out var options) || !path.Add(type)) {
+            if (!(candidates??recipes).TryGetValue(type,out var options) || !path.Add(type)) {
                 start.Tree[node]=start.Tree[node] with { Missing=true };
                 Add(start.Missing,type,count);return start;
             }
@@ -171,7 +174,7 @@ internal sealed class InstantCraft : ModSystem
                     var choices=new List<int[]>();
                     foreach(var ingredient in recipe.requiredItem) {
                         int id=ingredient.type,left=checked(batches*ingredient.stack);
-                        var ids=Alternatives(recipe,id);
+                        var ids=catalogIngredients[recipe][choices.Count];
                         if(ids.Length>1 && route!=null && route.TryGetValue(RecipeKey(recipe)+"/"+choices.Count,out var material)){
                             int pinnedType=TerminalOrders.ResolveResultType(material);
                             if(ids.Contains(pinnedType))ids=new[]{pinnedType};
@@ -204,6 +207,64 @@ internal sealed class InstantCraft : ModSystem
             } finally {path.Remove(type);}
         }
     }
+    // The catalogue only spends terminal stock. The normal order dialog still owns execution.
+    internal sealed class CraftableCatalog
+    {
+        private Dictionary<int,int> counts=new();
+        private Dictionary<int,Recipe[]> candidates=new();
+        private HashSet<Recipe> available=new();
+        private Recipe[] reachableRecipes=Array.Empty<Recipe>();
+        private int[] types=Array.Empty<int>();
+        private readonly List<int> results=new();
+        private readonly Dictionary<int,int> benchRecipes=new();
+        internal int BenchRecipe(int type)=>benchRecipes.GetValueOrDefault(type,-1);
+        private int next;
+        private ulong lastCheck;
+        private bool initialized;
+
+        internal IReadOnlyList<int> Read(Player player)
+        {
+            bool check=!initialized || Main.GameUpdateCount-lastCheck>=30;
+            if(!check && next==types.Length)return results;
+            return player.GetModPlayer<TerminalWorkArea>().WithStations<IReadOnlyList<int>>(()=>{
+                if(check){
+                    lastCheck=Main.GameUpdateCount;
+                    var stock=player.GetModPlayer<TerminalStorage>().DisplaySlots.Where(i=>!i.IsAir && !i.favorited)
+                        .GroupBy(i=>i.type).ToDictionary(g=>g.Key,g=>(int)Math.Min(int.MaxValue,g.Sum(i=>(long)i.stack)));
+                    if(!initialized || counts.Count!=stock.Count || stock.Keys.Any(type=>!counts.ContainsKey(type))){
+                        var reachable=stock.Keys.ToHashSet();
+                        int previous;
+                        do {
+                            previous=reachable.Count;
+                            foreach(var r in catalogIngredients.Keys)
+                                if(!reachable.Contains(r.createItem.type) && catalogIngredients[r].All(ids=>ids.Any(reachable.Contains)))
+                                    reachable.Add(r.createItem.type);
+                        } while(reachable.Count!=previous);
+                        reachableRecipes=catalogIngredients.Keys.Where(r=>catalogIngredients[r].All(ids=>ids.Any(reachable.Contains))).ToArray();
+                    }
+                    var enabled=reachableRecipes.Where(r=>!r.Disabled && r.requiredTile.All(t=>t<0 || player.adjTile[t]) && RecipeLoader.RecipeAvailable(r)).ToHashSet();
+                    if(!initialized || counts.Count!=stock.Count || stock.Any(p=>counts.GetValueOrDefault(p.Key)!=p.Value) || !available.SetEquals(enabled)){
+                        initialized=true;counts=stock;available=enabled;
+                        candidates=enabled.GroupBy(r=>r.createItem.type).ToDictionary(g=>g.Key,g=>g.ToArray());
+                        types=candidates.Keys.OrderBy(id=>id).ToArray();
+                        results.Clear();benchRecipes.Clear();next=0;
+                    }
+                }
+                var timer=System.Diagnostics.Stopwatch.StartNew();
+                while(next<types.Length){
+                    int type=types[next++];
+                    var plan=new Planner(player,type,counts:counts,candidates:candidates).Build(type,1);
+                    if(plan.Cost==0 && plan.Steps.Count>0){
+                        results.Add(type);
+                        benchRecipes[type]=plan.Steps[^1].Recipe.RecipeIndex;
+                    }
+                    if(timer.Elapsed.TotalMilliseconds>=2)break;
+                }
+                return results;
+            });
+        }
+    }
+
     internal static bool CanPlanMaterial(Player player, int type, int missing, int parentType)
     {
         return player.GetModPlayer<TerminalWorkArea>().WithStations(() => {
@@ -294,12 +355,13 @@ internal sealed class InstantCraft : ModSystem
         var copies=bank.Stock.Zip(working.Stock).ToDictionary(pair=>pair.First,pair=>pair.Second);
         var bag=originals.Select(i=>i.Clone()).ToArray();
         var sources=Sources(working.Stock,working.Stations,bag).ToArray();
+        var recipient=bank.OrderData.TryGetValue(order,out var delivery) ? TeamNetwork.DeliveryPlayer(player.team,delivery.GetString("bagOwner")) : null;
         bool made=work.WithStations(()=>{
             return SubmitPlan(player,plan,"",sources,working.Stations,(outputs,stationType)=>{
                 foreach(var item in outputs){
-                    if(stationType==item.type && !working.Stations.Any(s=>!s.IsAir && s.type==item.type))
-                        working.Stations.Add(ItemLoader.TransferWithLimit(item,1));
-                    working.Store(item);
+                    if(recipient==null && stationType==item.type)
+                        TerminalWorkArea.InstallStation(working.Stations,item,working.Stock.Add,out _);
+                    if(!item.IsAir){working.Stock.Add(item);working.Batch.Add(item);}
                 }
                 return true;
             });
@@ -308,11 +370,20 @@ internal sealed class InstantCraft : ModSystem
         working.Stock.RemoveAll(i=>i.IsAir);
         TeamSupply.Remap(bank,copies);
         bank.Stock=working.Stock;bank.Stations=working.Stations;
+        bank.NewReceipt();
+        
         for(int i=0;i<bag.Length;i++){
             if(bag[i].stack==originals[i].stack && bag[i].type==originals[i].type)continue;
             if(i<58)player.inventory[i]=bag[i];
             else{var slot=equipment[i-58];slot.Array[slot.Index]=bag[i];}
         }
+        if(recipient!=null){
+            var before=recipient.inventory.Take(58).Select(i=>(i.type,i.stack,i.prefix)).ToArray();
+            foreach(var item in working.Batch)SharedActions.Give(recipient,item);
+            bank.Stock.RemoveAll(i=>i.IsAir);
+            TeamNetwork.SyncDelivery(recipient,before);
+        }
+        foreach(var item in working.Batch.Where(i=>!i.IsAir)){bank.Batch.Add(item);bank.NoteDeposit(item.type);}
         return true;
     }
 

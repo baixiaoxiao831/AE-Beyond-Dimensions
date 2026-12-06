@@ -34,8 +34,8 @@ internal static class TerminalCursor
         portions.Add(new Portion(source, index, batch, previousCount, returnToSource));
     }
 
-    internal static void RememberSlot(Item[] slots, int index, int previousCount = 0) =>
-        Remember(slots, index, 0, previousCount, item => RestoreSlot(slots, index, item));
+    internal static void RememberSlot(Item[] slots, int index, int previousCount = 0, Func<bool>? canReturn = null) =>
+        Remember(slots, index, 0, previousCount, item => canReturn == null || canReturn() ? RestoreSlot(slots, index, item) : item);
 
     internal static void RememberTrash(Player player, int previousCount) =>
         Remember(player, 0, 0, previousCount, item => {
@@ -51,6 +51,15 @@ internal static class TerminalCursor
             return RestoreSlot(items, index, item);
         return item;
     });
+
+    internal static void RememberStation(TerminalWorkArea work, int index)
+    {
+        var original = work.Stations;
+        Remember(original, index, 0, 0, item => {
+            if (ReferenceEquals(work.Stations, original)) work.StoreStation(item);
+            return item;
+        });
+    }
 
     internal static void RememberList(List<Item> slots, int index) => Remember(slots, index, 0, 0, item =>
     {

@@ -119,6 +119,20 @@ public sealed class TerminalBench : ModPlayer
         return previews[index] = result;
     }
 
+    internal bool SelectCatalogRecipe(int index)
+    {
+        if(Player.dead || taking || (uint)index>=Recipe.numRecipes)return false;
+        if(TeamClient.Open)return TeamClient.Shared(SharedAction.SelectCatalogRecipe,index);
+        if(!Serving && Main.netMode!=NetmodeID.SinglePlayer)return false;
+        var recipe=Main.recipe[index];
+        if(!Available(recipe))return false;
+        if(Prepare(index,true))return true;
+        Refund();
+        Selected=recipe;
+        previews.Clear();
+        return true;
+    }
+
     internal bool Prepare(int index,bool commit)
     {
         if(Player.dead || (uint)index>=Recipe.numRecipes || taking)return false;
@@ -175,22 +189,55 @@ public sealed class TerminalBench : ModPlayer
         borrowed.Clear();
         Selected=null;Held=Array.Empty<List<Item>>();Filled=false;Page=0;
     }
-    public override void SaveData(TagCompound tag) => tag["reserved"]=Parts.Where(i=>!i.IsAir && !borrowed.ContainsKey(i)).Select(ItemIO.Save).ToList();
-    public override void LoadData(TagCompound tag) => Held=new[]{tag.GetList<TagCompound>("reserved").Select(ItemIO.Load).ToList()};
+    public override void SaveData(TagCompound tag) {
+        tag["reserved"]=Parts.Where(i=>!i.IsAir && !borrowed.ContainsKey(i)).Select(ItemIO.Save).ToList();
+        if(lastCraftDelivery!=Guid.Empty)tag["lastCraftReceipt"]=lastCraftDelivery.ToString("N");
+    }
+    public override void LoadData(TagCompound tag) {
+        Held=new[]{tag.GetList<TagCompound>("reserved").Select(ItemIO.Load).ToList()};
+        Guid.TryParse(tag.GetString("lastCraftReceipt"),out lastCraftDelivery);
+    }
     public override void OnEnterWorld() { if(Main.netMode==NetmodeID.SinglePlayer)Refund(); }
-    internal void Take()
+    private static bool FitsCursor(Item item) => Main.mouseItem.IsAir ||
+        Main.mouseItem.type==item.type && item.stack<=Main.mouseItem.maxStack-Main.mouseItem.stack &&
+        ItemLoader.CanStack(Main.mouseItem,item);
+
+    private static void PlaceOnCursor(Item item)
     {
-        if(TeamClient.Open){if(remoteFilled && remoteRecipe!=null)TeamClient.Shared(SharedAction.CraftBench,remoteRecipe.RecipeIndex);return;}
+        if(Main.mouseItem.IsAir) Main.mouseItem=ItemLoader.TransferWithLimit(item,item.stack);
+        else if(FitsCursor(item)) ItemLoader.TryStackItems(Main.mouseItem,item,out _);
+    }
+
+    private Guid lastCraftDelivery;
+    internal void ReceiveCraft(Guid ticket,Item item,bool active)
+    {
+        if(lastCraftDelivery!=ticket){
+            if(active) PlaceOnCursor(item);
+            if(!item.IsAir){
+                var rest=Player.GetItem(Player.whoAmI,item,GetItemSettings.InventoryEntityToPlayerInventorySettings);
+                if(!rest.IsAir)Player.QuickSpawnItem(Player.GetSource_Misc("AE bench output"),rest,rest.stack);
+            }
+            lastCraftDelivery=ticket;
+        }
+        var ack=TeamNetwork.Packet(TeamOp.ForgeReceipt,0);
+        ack.Write(ticket.ToByteArray());
+        ack.Send();
+    }
+
+    internal bool Take(int token=0)
+    {
+        if(TeamClient.Open)return remoteFilled && remoteRecipe!=null && FitsCursor(remoteRecipe.createItem) &&
+            TeamClient.Shared(SharedAction.CraftBench,remoteRecipe.RecipeIndex);
         var r=Selected;
-        if(taking || r==null || !Filled)return;
+        if(taking || r==null || !Filled || Player.dead)return false;
         if(!BorrowedAvailable()){
             Refund();
             Prepare(r.RecipeIndex,true);
-            return;
+            return false;
         }
-        if(!Available(r))return;
-        var cursor=Serving?new Item():Main.mouseItem;var output=r.createItem.Clone();
-        if(!cursor.IsAir && (cursor.type!=output.type || cursor.stack+output.stack>cursor.maxStack || !ItemLoader.CanStack(cursor,output)))return;
+        if(!Available(r))return false;
+        var output=r.createItem.Clone();
+        if(Serving ? ForgeTransfers.HasPending(Player.whoAmI) : !FitsCursor(output))return false;
         taking=true;
         try {
             var consumed=new List<Item>();var refunds=new List<Item>();
@@ -198,7 +245,7 @@ public sealed class TerminalBench : ModPlayer
             for(int i=0;i<Held.Length;i++){
                 int need=r.requiredItem[i].stack;
                 RecipeLoader.ConsumeIngredient(r,r.requiredItem[i].type,ref need,false);
-                if(need<0 || need>r.requiredItem[i].stack)return;
+                if(need<0 || need>r.requiredItem[i].stack)return false;
                 foreach(var part in Held[i]){
                     int n=Math.Min(need,part.stack);need-=n;
                     if(n>0){var copy=part.Clone();copy.stack=n;consumed.Add(copy);}
@@ -208,7 +255,7 @@ public sealed class TerminalBench : ModPlayer
             }
             RecipeLoader.OnCraft(output,r,consumed,new Item());
             var area=Player.GetModPlayer<TerminalWorkArea>();
-            if(!BorrowedAvailable() || stationDebits.Any(p=>p.Value>p.Key.stack))return;
+            if(!BorrowedAvailable() || stationDebits.Any(p=>p.Value>p.Key.stack) || (!Serving && !FitsCursor(output)))return false;
             foreach(var (item,n) in stationDebits){
                 item.stack-=n;
                 if(item.stack==0)area.Stations.Remove(item);
@@ -216,16 +263,15 @@ public sealed class TerminalBench : ModPlayer
             borrowed.Clear();
             Held=Array.Empty<List<Item>>();Filled=false;
             var store=Player.GetModPlayer<TerminalStorage>();
-            if(TerminalWorkArea.IsStationOutput(output))area.StoreStation(output);
-            if(Serving){SharedActions.Give(Player,output);if(!output.IsAir)store.StoreLooseItem(output);}
-            else if(cursor.IsAir)Main.mouseItem=output;
-            else if(!output.IsAir){
-                if(ItemLoader.CanStack(cursor,output))ItemLoader.TryStackItems(cursor,output,out _);
+            if(Serving) ForgeTransfers.SendCraft(Player.whoAmI,token,output);
+            else {
+                PlaceOnCursor(output);
                 if(!output.IsAir)store.StoreLooseItem(output);
             }
             foreach(var item in refunds)store.StoreLooseItem(item);
         } finally { taking=false; }
         Prepare(r.RecipeIndex,true);
         if(!Serving)Recipe.FindRecipes();
+        return true;
     }
 }

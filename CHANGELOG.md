@@ -1,5 +1,23 @@
 # AE: Beyond Dimensions · 更新日志 / Changelog
 
+## AE 0.1.42
+
+### 简体中文
+
+- 在终端的合成列表中，左键点击物品可将配方放入工作台。材料齐全时会自动装填，点击产物格才会合成并取出一份。中键点击仍可打开下单界面。
+- 工作台沿用 JEI 的缺料提示：缺少但能合成的材料显示蓝底，当前无法补齐的材料显示红底。
+- 材料确认页新增「终端 / 背包」快捷选择，沿用原有的产物去向设置。每笔订单记住提交时的选择，背包装不下的部分会存入终端。
+- 修复单人模式下拆下无色 ME 控制器、换位置放回后看不到原仓库的问题。重新放置后可继续使用原来的库存和工作站。
+- Boss 战期间会阻止常规拆除 ME 控制器。模组设置新增控制器防爆开关，默认开启，也会保护控制器脚下的支撑方块免受爆炸破坏。
+
+### English (machine translation)
+
+- Left-click an item in the terminal’s crafting list to load its recipe into the workbench. If all ingredients are available, the slots fill automatically. Click the output slot to craft and pick up one batch. Middle-click still opens the order screen.
+- Missing ingredients on the workbench use the same colors as JEI. Blue means you can craft the missing amount. Red means you cannot make up the shortfall yet.
+- The material review screen now has Terminal and Inventory shortcuts for the existing delivery setting. Each order remembers the destination selected when you submit it. Any items that do not fit in your inventory go to the terminal.
+- Fixed a single-player issue where moving an uncolored ME Controller could make its original storage appear empty. Placing it again restores access to its items and crafting stations.
+- ME Controllers resist normal mining during boss fights. A new explosion protection setting, enabled by default, protects controllers and the blocks directly beneath them from blasts.
+
 ## AE 0.1.41
 
 ### 简体中文

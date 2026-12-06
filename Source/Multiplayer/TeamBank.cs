@@ -10,6 +10,7 @@ namespace AEBeyondDimensions;
 
 internal sealed class TeamBank
 {
+    internal Guid ControllerId=Guid.NewGuid();
     internal List<Item> Stock=new(), Stations=new();
     internal readonly List<Item> Orders=new();
     internal readonly HashSet<Item> Paused=new();
@@ -30,26 +31,54 @@ internal sealed class TeamBank
         ticket=Guid.NewGuid();data["ticket"]=ticket.ToString("N");return ticket;
     }
     internal int Revision;
+    private readonly Dictionary<int,long> deposits=new();
+    private long sequence;
+    internal long DepositRank(int type)=>deposits.GetValueOrDefault(type);
+    internal void NoteDeposit(int type)=>deposits[type]=++sequence;
+    internal readonly HashSet<Item> Batch=new();
+    internal long Receipt;
+    internal void NewReceipt(){
+        Batch.Clear();
+        Receipt=Math.Max(Receipt+1,DateTime.UtcNow.Ticks);
+    }
     internal void Store(Item item)
     {
         if(item.IsAir)return;
+        NoteDeposit(item.type);
         foreach(var existing in Stock){
-            if(existing.type!=item.type || existing.stack>=existing.maxStack)continue;
+            if(existing.type!=item.type || existing.stack>=existing.maxStack || Batch.Contains(existing))continue;
             ItemLoader.TryStackItems(existing,item,out _);
             if(item.IsAir || item.stack<=0)return;
         }
         Stock.Add(item);
     }
-    internal TagCompound Save()=>new(){
-        ["stock"]=TeamSupply.StockView(this).Concat(SharedActions.Reserved(this)).Select(ItemIO.Save).ToList(),
+    internal TagCompound Save(){
+        var rows=TeamSupply.StockView(this).Concat(SharedActions.Reserved(this)).ToList();
+        return new(){
+        ["controllerId"]=ControllerId.ToString("N"),
+        ["stock"]=rows.Select(ItemIO.Save).ToList(),
+        ["depositRanks"]=rows.Select(i=>DepositRank(i.type)).ToList(),
+        ["receipt"]=Receipt,
+        ["batchRows"]=Enumerable.Range(0,rows.Count).Where(n=>n<Stock.Count && Batch.Contains(Stock[n])).ToList(),
         ["stations"]=Stations.Select(ItemIO.Save).ToList(),
         ["paused"]=Orders.Select((item,index)=>(item,index)).Where(row=>Paused.Contains(row.item)).Select(row=>row.index).ToList(),
         ["orders"]=Orders.Select(ItemIO.Save).ToList(),
         ["orderData"]=Orders.Select(order=>OrderData.GetValueOrDefault(order) ?? new TagCompound()).ToList()
-    };
+    };}
     internal static TeamBank Load(TagCompound tag){
         List<Item> Read(string key)=>tag.GetList<TagCompound>(key).Select(ItemIO.Load).Where(i=>!i.IsAir).ToList();
         var bank=new TeamBank{Stock=Read("stock"),Stations=Read("stations")};
+        if(Guid.TryParse(tag.GetString("controllerId"),out var id))bank.ControllerId=id;
+        var ranks=tag.GetList<long>("depositRanks");
+        for(int i=bank.Stock.Count-1;i>=0;i--){
+            int type=bank.Stock[i].type;
+            long rank=i<ranks.Count?ranks[i]:0;
+            if(rank==0)rank=-i-1L;
+            bank.deposits[type]=Math.Max(rank,bank.deposits.GetValueOrDefault(type,long.MinValue));
+            bank.sequence=Math.Max(bank.sequence,rank);
+        }
+        bank.Receipt=tag.GetLong("receipt");
+        foreach(int i in tag.GetList<int>("batchRows"))if((uint)i<bank.Stock.Count)bank.Batch.Add(bank.Stock[i]);
         bank.Orders.AddRange(Read("orders"));
         foreach(int index in tag.GetList<int>("paused"))if((uint)index<bank.Orders.Count)bank.Paused.Add(bank.Orders[index]);
         var metadata=tag.GetList<TagCompound>("orderData");

@@ -46,7 +46,7 @@ public sealed class ProbeMod : Mod
         }
         return TerminalOrders.Dispatch(args);
     }
-    public override void Unload() => TerminalOrders.UnloadProviders();
+    public override void Unload() { TerminalOrders.UnloadProviders(); TerminalFont.Unload(); }
 }
 
 public sealed class TerminalInputPlayer : ModPlayer
@@ -82,6 +82,7 @@ public sealed class TerminalSystem : ModSystem
             return;
 
         OpenKey = KeybindLoader.RegisterKeybind(Mod, "ToggleTerminal", Keys.O);
+        TerminalSearchKeyboard.Load();
         terminalInterface = new UserInterface();
         terminal = new TerminalState();
         On_GameInterfaceLayer.Draw += DrawLayer;
@@ -124,7 +125,8 @@ public sealed class TerminalSystem : ModSystem
     {
         if (!Main.dedServ)
         {
-            // Queue the small terminal skins through the asset repository during mod loading.
+            TerminalFont.LoadMetrics();
+            // Queue the terminal skins through the asset repository during mod loading.
             foreach (string file in Mod.GetFileNames())
             {
                 if (file.StartsWith("Assets/",StringComparison.Ordinal) && file.EndsWith(".rawimg",StringComparison.Ordinal))
@@ -182,6 +184,7 @@ public sealed class TerminalSystem : ModSystem
     }
 
     internal bool CapturesMovement => TeamClient.Open || terminalInterface?.CurrentState != null || TerminalGuide.Instance.Open;
+    internal bool ReforgeOpen => terminalInterface?.CurrentState != null && terminal.ReforgeOpen;
     internal bool TypingSearch => terminalInterface?.CurrentState != null && terminal?.EditingSearch == true;
 
     private bool handledEscape;
@@ -221,6 +224,7 @@ public sealed class TerminalSystem : ModSystem
         terminalInterface?.SetState(terminal);
     }
     internal void EndTeamVisit(){
+        Main.LocalPlayer.GetModPlayer<TerminalReforgePlayer>().ReturnInput();
         terminal?.CloseChoices();terminalInterface?.SetState(null);
         Main.playerInventory=inventoryWasOpen || !Main.mouseItem.IsAir;
     }
@@ -277,9 +281,16 @@ public sealed class TerminalSystem : ModSystem
         terminal?.OpenOrders();
     }
 
+    private int previousChest=-1;
     public override void UpdateUI(GameTime gameTime)
     {
         latestTime = gameTime;
+        int chest=Main.gameMenu ? -1 : Main.LocalPlayer.chest;
+        if(chest>=0 && chest!=previousChest && terminalInterface?.CurrentState!=null){
+            CloseTerminal();
+            Main.playerInventory=true;
+        }
+        previousChest=chest;
         if(!Main.gameMenu && terminal!=null && !terminal.LayoutReady)
             terminal.PrepareLayout();
 
@@ -330,6 +341,7 @@ public sealed class TerminalSystem : ModSystem
 
     public override void Unload()
     {
+        if (!Main.dedServ) TerminalSearchKeyboard.Unload();
         TerminalTooltip.ItemDetails = null;
         terminal?.SetSearchFocus(false);
     }
@@ -387,6 +399,8 @@ public sealed class TerminalSystem : ModSystem
 internal sealed class TerminalState : UIState
 {
     private const int HeaderHeight = 30;
+    private bool filtersOpen;
+    private int HeaderSpace=>HeaderHeight+(filtersOpen?30:0);
     private const int SectionGap = 4;
     private readonly UIElement panel = new();
     private readonly UIElement mainFrame = new();
@@ -401,6 +415,7 @@ internal sealed class TerminalState : UIState
     private ulong caretStart;
 
     public bool SettingsOpen { get; private set; }
+    internal bool ReforgeOpen => equipment.ReforgeOpen;
     internal bool ChoicesOpen => equipment.Choices.Open;
     internal void CloseChoices() => equipment.Choices.Close();
     public bool ModalSettingsOpen => SettingsOpen || equipment.Choices.Open;
@@ -415,12 +430,21 @@ internal sealed class TerminalState : UIState
         statusOpen=controlSettings=SettingsOpen=false;
         return true;
     }
+    private string composition="";
     public bool EditingSearch => editing;
     internal void SetSearchFocus(bool focused)
     {
         if(editing==focused)return;
         editing=focused;
-        if (focused) selection.Focus(query);
+        composition="";
+        TerminalSearchKeyboard.Focused = focused;
+        if (focused)
+        {
+            Main.instance.HandleIME();
+            SearchInputMode.OnFocus();
+            selection.Focus(query);
+        }
+        else TerminalSearchKeyboard.EndIme();
     }
     public override void OnDeactivate() => SetSearchFocus(false);
     private static TerminalSearchSettings Preferences => Main.LocalPlayer.GetModPlayer<TerminalSearchSettings>();
@@ -482,13 +506,14 @@ internal sealed class TerminalState : UIState
         Append(panel);
 
         queryLabel.Left.Set(0, .49f);
-        queryLabel.Width.Set(0,.32f);
-        queryLabel.Height.Set(24,0);
+        queryLabel.Width.Set(-16,.32f);
+        queryLabel.Height.Set(29,0);
 
         panel.Append(queryLabel);
 
         storage = new StoragePane(equipment,() => OpenSettings(false),() => OpenSettings(true),
-            () => { OpenSettings(false); controlSettings=true; controlPanel.Reset(); }, () => mainFrame.GetDimensions().ToRectangle())
+            () => { OpenSettings(false); controlSettings=true; controlPanel.Reset(); }, () => mainFrame.GetDimensions().ToRectangle(),
+            text=>{ ApplySearch(text); selection.Focus(text); })
         {
             OverrideSamplerState = SamplerState.PointClamp
         };
@@ -532,17 +557,18 @@ internal sealed class TerminalState : UIState
         if(availableHeight<=0) return;
         int padding=(int)(panel.PaddingTop+panel.PaddingBottom);
         int equipmentHeight=(int)equipment.Height.Pixels;
-        int fixedHeight=padding+HeaderHeight+equipmentHeight+2*SectionGap+30;
+        int fixedHeight=padding+HeaderSpace+equipmentHeight+2*SectionGap+30;
         var (rows,bagHeight)=MeasureStorageLayout(availableHeight,fixedHeight,padding,
             Main.LocalPlayer.GetModPlayer<TerminalStorage>().Length);
         int storageHeight=rows*StoragePane.Step;
         int panelHeight=fixedHeight+storageHeight+bagHeight;
         float lift=Math.Clamp((GetDimensions().Height-panelHeight)/2-4,0,16);
-        if (storage.Height.Pixels==storageHeight && matches.Height.Pixels==bagHeight && panel.Top.Pixels==-lift) return;
+        if (storage.Height.Pixels==storageHeight && storage.Top.Pixels==HeaderSpace && matches.Height.Pixels==bagHeight && panel.Top.Pixels==-lift) return;
+        storage.Top.Set(HeaderSpace,0);
         panel.Top.Set(-lift,0);
         mainFrame.Top.Set(-lift,0);
         storage.Height.Set(storageHeight,0);
-        equipment.Top.Set(HeaderHeight+storageHeight+SectionGap,0);
+        equipment.Top.Set(HeaderSpace+storageHeight+SectionGap,0);
         float bagTop=equipment.Top.Pixels+equipmentHeight+SectionGap;
         matches.Top.Set(bagTop+30,0);
         scrollbar.Top.Set(bagTop+30,0);
@@ -562,7 +588,7 @@ internal sealed class TerminalState : UIState
         TerminalSkin.Panel(batch,frame);
         var grid = storage.GetDimensions().ToRectangle();
         var header = ModContent.Request<Texture2D>("AEBeyondDimensions/Assets/TerminalHeader").Value;
-        batch.Draw(header,new Rectangle(frame.X,frame.Y,frame.Width,grid.Y-frame.Y),Color.White);
+        batch.Draw(header,new Rectangle(frame.X,frame.Y,frame.Width,grid.Y-frame.Y-(filtersOpen?30:0)),Color.White);
         var title = new Vector2(grid.X,frame.Y+10);
         int color=TeamClient.Open?TeamClient.Team:SingleTerminal.Color;
         if(color>0){
@@ -585,7 +611,18 @@ internal sealed class TerminalState : UIState
             Paint(new Rectangle(bevel.X,bevel.Y,edge,bevel.Height-edge), new Color(172,172,172));
             bevel.Inflate(-edge, -edge);
             Paint(bevel, Color.Black);
-            selection.Draw(batch,field,query,editing,Main.GameUpdateCount-caretStart);
+            selection.Draw(batch,field,query,editing,Main.GameUpdateCount-caretStart,composition);
+        }
+        var arrow=new Rectangle(frame.Right-73,frame.Y+12,24,24);
+        if(filtersOpen){
+            var bridge=ModContent.GetInstance<TerminalSystem>();
+            TerminalFilters.Row(batch,grid,Preferences.JeiActive?bridge.ReadJei?.Invoke()??"":query,text=>{
+                if(Preferences.JeiActive)bridge.WriteJei?.Invoke(text);
+                else{ApplySearch(text);selection.Focus(text);}
+            });
+        }
+        if(TerminalFilters.Arrow(batch,arrow,filtersOpen)){
+            Main.mouseLeftRelease=false;TerminalSounds.PlayClick();filtersOpen=!filtersOpen;
         }
         var bag = matches.GetDimensions().ToRectangle();
         TerminalSkin.Label(batch,TerminalText.Get("背包"),new Vector2(grid.X,bag.Y-30));
@@ -632,6 +669,7 @@ internal sealed class TerminalState : UIState
         if (ActionButton(29,"deposit",TerminalText.Get("全部存入"))) stock.DepositBackpack(false);
         if (ActionButton(58,"quick",TerminalText.Get("快速堆叠"))) stock.DepositBackpack(true);
         if (ActionButton(87,"restock",TerminalText.Get("补货"))) stock.Restock();
+
     }
 
     public override void OnActivate()
@@ -721,9 +759,14 @@ internal sealed class TerminalState : UIState
 
         PlayerInput.WritingText = true;
         Main.instance.HandleIME();
-        var updated = selection.Read(query);
+        var ime=ReLogic.OS.Platform.Get<ReLogic.Localization.IME.IImeService>();
+        bool composing=TerminalSearchKeyboard.IsComposing;
+        composition=ime.CompositionString ?? "";
+        bool imeOwnsKeys=composing || TerminalSearchKeyboard.WasComposing;
+        TerminalSearchKeyboard.WasComposing=composing;
+        var updated = selection.Read(query,imeOwnsKeys);
         if(updated!=query)ApplySearch(updated);
-        if (Main.inputTextEnter || Main.inputTextEscape) SetSearchFocus(false);
+        if (!imeOwnsKeys && (Main.inputTextEnter || Main.inputTextEscape)) SetSearchFocus(false);
     }
 
     private void ApplySearch(string updated)
@@ -772,7 +815,14 @@ internal sealed class ResultRow : UIElement
     private void DrawSideSlot(SpriteBatch batch, Vector2 position, Player player, int context, int index)
     {
         bool trash = context == ItemSlot.Context.TrashItem;
-        bool transferred=!trash && sweep.Visit(player,index,position,52f*Main.inventoryScale);
+        bool shimmer=!trash && equipment.ShimmerPriority && Main.mouseItem.IsAir && ItemSlot.ShiftInUse &&
+            !ItemSlot.ControlInUse && !Main.keyState.IsKeyDown(Main.FavoriteKey) && Main.mouseLeft && Main.mouseLeftRelease &&
+            list.ContainsPoint(Main.MouseScreen) && EquipmentPane.IsHovered(position,52f*Main.inventoryScale);
+        bool transferred=!trash && sweep.Visit(player,index,position,52f*Main.inventoryScale,shimmer);
+        if(shimmer && player.GetModPlayer<TerminalWorkArea>().FeedShimmer(player.inventory[index])){
+            Main.mouseLeftRelease=false;
+            transferred=true;
+        }
         if (list.ContainsPoint(Main.MouseScreen) && EquipmentPane.IsHovered(position,52f*Main.inventoryScale))
         {
             player.mouseInterface = true;
@@ -834,7 +884,7 @@ internal sealed class ResultRow : UIElement
                 bool specialized=!player.inventory[index].favorited && Main.mouseLeftRelease &&
                     EquipmentPane.IsHovered(position,52f*Main.inventoryScale) &&
                     (equipment.WantsTransfer && player.GetModPlayer<TerminalReforgePlayer>().CanMove(player.inventory[index]) ||
-                     ItemSlot.ShiftInUse && TerminalWorkArea.IsStationOutput(player.inventory[index]));
+                     ItemSlot.ShiftInUse && (equipment.ShimmerPriority || player.inventory[index].accessory || TerminalWorkArea.IsStationOutput(player.inventory[index])));
                 bool transferred=sweep.Visit(player,index,position,52f*Main.inventoryScale,specialized);
                 if (list.ContainsPoint(Main.MouseScreen) && EquipmentPane.IsHovered(position, 52f * Main.inventoryScale))
                 {
@@ -844,6 +894,9 @@ internal sealed class ResultRow : UIElement
                     else if (Main.cursorOverride == Terraria.ID.CursorOverrideID.FavoriteStar || ItemSlot.ControlInUse && Main.cursorOverride == Terraria.ID.CursorOverrideID.TrashCan)
                         ItemSlot.Handle(player.inventory, ItemSlot.Context.InventoryItem, index);
                     else if (player.GetModPlayer<TerminalStorage>().HandleMatchingClick(index)) { }
+                    else if (equipment.ShimmerPriority && Main.mouseItem.IsAir && ItemSlot.ShiftInUse && Main.mouseLeft && Main.mouseLeftRelease &&
+                        player.GetModPlayer<TerminalWorkArea>().FeedShimmer(player.inventory[index]))
+                        Main.mouseLeftRelease=false;
                     else if (Main.mouseItem.IsAir && equipment.TryShiftStation(player.inventory[index], index))
                         Main.mouseLeftRelease=false;
                     else if (Main.mouseItem.IsAir && equipment.WantsTransfer && player.GetModPlayer<TerminalReforgePlayer>().CanMove(player.inventory[index]))
@@ -853,10 +906,14 @@ internal sealed class ResultRow : UIElement
                     }
                     else if (Main.mouseItem.IsAir && ItemSlot.ShiftInUse && Main.mouseLeft && Main.mouseLeftRelease)
                     {
-                        if (!PlayerLoader.ShiftClickSlot(player,player.inventory,ItemSlot.Context.InventoryItem,index))
+                        if (!equipment.TryEquipAccessory(player.inventory[index]) &&
+                            !PlayerLoader.ShiftClickSlot(player,player.inventory,ItemSlot.Context.InventoryItem,index))
                             player.GetModPlayer<TerminalStorage>().Deposit(index);
                         Main.mouseLeftRelease=false;
                     }
+                    else if (Main.mouseRight && Main.mouseRightRelease && !ItemSlot.ControlInUse && player.inventory[index].accessory &&
+                        !ItemLoader.CanRightClick(player.inventory[index]) && equipment.TryEquipAccessory(player.inventory[index]))
+                        Main.mouseRightRelease=false;
                     else
                     {
                         var held = Main.mouseItem;

@@ -16,7 +16,7 @@ public sealed class TerminalOrders : ModPlayer
     internal sealed record Provider(Mod Mod,
         Func<Player, string, int, (bool Ready, (int Type, int Required, int Available, int ToCraft)[] Materials, long? Bytes)> Quote,
         Func<Player, string, int, string, bool> Submit);
-    private sealed record Pending(string Provider, string RecipeKey, string ResultKey, int Quantity, long Sequence, bool Waiting=false,bool Paused=false);
+    private sealed record Pending(string Provider, string RecipeKey, string ResultKey, int Quantity, long Sequence, bool Waiting=false,bool Paused=false,bool ToBag=false);
     internal readonly record struct MaterialStatus(int Type,int Available,int Planned,int Missing);
     internal sealed record StatusEntry(string Ticket,int Type,int Quantity,bool Waiting,bool Paused,MaterialStatus[] Materials,string GroupId="");
     private readonly Dictionary<string,MaterialStatus[]> detail=new();
@@ -106,7 +106,7 @@ public sealed class TerminalOrders : ModPlayer
             .Where(row=>row.Count>0).ToArray();
         if (missing.Length==0) return false;
         string ticket=Guid.NewGuid().ToString("N");
-        pending.Add(ticket,new Pending(SelectedProvider.Mod.Name,RecipeKey,ResultKey(ResultType),Quantity,nextSequence++,true));
+        pending.Add(ticket,new Pending(SelectedProvider.Mod.Name,RecipeKey,ResultKey(ResultType),Quantity,nextSequence++,true,ToBag:Player.GetModPlayer<TerminalSearchSettings>().DeliverToBag));
         if(NewGroupsFirst?.Invoke()==true)
             ReorderGroups(pending.Where(p=>p.Value.Waiting).OrderByDescending(p=>p.Key==ticket).ThenBy(p=>p.Value.Sequence).Select(p=>p.Key).ToArray());
         routes[ticket]=new(Route);
@@ -321,7 +321,7 @@ public sealed class TerminalOrders : ModPlayer
         }
         var provider=SelectedProvider;
         string ticket=Guid.NewGuid().ToString("N");
-        pending.Add(ticket,new Pending(provider.Mod.Name,RecipeKey,ResultKey(ResultType),Quantity,nextSequence++));
+        pending.Add(ticket,new Pending(provider.Mod.Name,RecipeKey,ResultKey(ResultType),Quantity,nextSequence++,ToBag:Player.GetModPlayer<TerminalSearchSettings>().DeliverToBag));
         detail[ticket]=Materials.Select((row,i)=>new MaterialStatus(row.Type,row.Available,ToCraft[i],0)).ToArray();
         pendingStockPreview=null;
         viewedTicket=ticket;
@@ -362,9 +362,9 @@ public sealed class TerminalOrders : ModPlayer
         // retryable if cloning/validation fails before the storage transaction commits.
         if (!delivering.Add(ticket)) return false;
         try {
-            if (!Player.GetModPlayer<TerminalStorage>().ReceiveOutputs(outputs,stationOutput)) return false;
+            if (!Player.GetModPlayer<TerminalStorage>().ReceiveOutputs(outputs,stationOutput,order.ToBag)) return false;
             RemovePending(ticket);
-            if (viewedTicket==ticket) Status=Player.GetModPlayer<TerminalSearchSettings>().DeliverToBag ? TerminalText.Get("产物已交付") : TerminalText.Get("产物已入库");
+            if (viewedTicket==ticket) Status=order.ToBag ? TerminalText.Get("产物已交付") : TerminalText.Get("产物已入库");
             return true;
         } finally {
             delivering.Remove(ticket);
@@ -414,7 +414,7 @@ public sealed class TerminalOrders : ModPlayer
             tag["pending"] = pending.OrderBy(p => p.Value.Sequence).Select(p => new TagCompound {["ticket"]=p.Key,["provider"]=p.Value.Provider,
                 ["recipe"]=p.Value.RecipeKey,["result"]=p.Value.ResultKey,["quantity"]=p.Value.Quantity,
                 ["route"]=(RouteFor(p.Key) ?? new()).Select(pair=>new TagCompound {["key"]=pair.Key,["choice"]=pair.Value}).ToList(),
-                ["waiting"]=p.Value.Waiting,["paused"]=p.Value.Paused,["sequence"]=p.Value.Sequence,
+                ["toBag"]=p.Value.ToBag,["waiting"]=p.Value.Waiting,["paused"]=p.Value.Paused,["sequence"]=p.Value.Sequence,
                 ["materials"]=(detail.GetValueOrDefault(p.Key) ?? Array.Empty<MaterialStatus>()).Select(m=>new TagCompound {
                     ["item"]=ResultKey(m.Type),["available"]=m.Available,["planned"]=m.Planned,["missing"]=m.Missing}).ToList()}).ToList();
     }
@@ -435,7 +435,7 @@ public sealed class TerminalOrders : ModPlayer
             if (Guid.TryParseExact(ticket,"N",out _) && row.GetInt("quantity")>0)
             {
                 long sequence=row.ContainsKey("sequence") ? row.GetLong("sequence") : nextSequence;
-                pending[ticket]=new Pending(row.GetString("provider"),row.GetString("recipe"),row.GetString("result"),row.GetInt("quantity"),sequence,row.GetBool("waiting"),row.GetBool("paused"));
+                pending[ticket]=new Pending(row.GetString("provider"),row.GetString("recipe"),row.GetString("result"),row.GetInt("quantity"),sequence,row.GetBool("waiting"),row.GetBool("paused"),row.ContainsKey("toBag")?row.GetBool("toBag"):Player.GetModPlayer<TerminalSearchSettings>().DeliverToBag);
                 detail[ticket]=row.GetList<TagCompound>("materials").Select(m=>new MaterialStatus(ResolveResultType(m.GetString("item")),
                     m.GetInt("available"),m.GetInt("planned"),m.GetInt("missing"))).Where(m=>ValidType(m.Type)).ToArray();
                 routes[ticket]=new();

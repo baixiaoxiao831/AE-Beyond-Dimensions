@@ -11,7 +11,8 @@ namespace AEBeyondDimensions;
 
 internal sealed class SearchSelection
 {
-    private const float Scale=.75f;
+    private const float Scale=.96f;
+    private SearchSelection? preeditView;
     private int anchor,caret,first;
     private string cached="";
     private int[] stops={0};
@@ -50,7 +51,12 @@ internal sealed class SearchSelection
         }
         if(press && !shift)anchor=caret;
     }
-    internal string Read(string text){
+    internal string Read(string text,bool imeOwnsKeys){
+        if(imeOwnsKeys){
+            Layout(text);
+            string committed=TerminalSearchKeyboard.ReadText("");
+            return committed.Length==0 ? text : Replace(text,committed);
+        }
         Layout(text);
         var keys=Main.inputText;var prev=Main.oldInputText;
         bool Press(Keys k)=>keys.IsKeyDown(k) && prev.IsKeyUp(k);
@@ -88,7 +94,17 @@ internal sealed class SearchSelection
         string next=text[..start]+insert+text[Right..];Layout(next);
         anchor=caret=Boundary(start+insert.Length);return next;
     }
-    internal void Draw(SpriteBatch batch,Rectangle field,string text,bool editing,ulong blink){
+    internal void Draw(SpriteBatch batch,Rectangle field,string text,bool editing,ulong blink,string composition=""){
+        if(editing && !string.IsNullOrEmpty(composition)){
+            Layout(text);
+            preeditView ??= new SearchSelection();
+            string display=text[..Left]+composition+text[Right..];
+            preeditView.Layout(display);
+            preeditView.anchor=preeditView.Boundary(Left);
+            preeditView.caret=preeditView.Boundary(Left+composition.Length);
+            preeditView.Draw(batch,field,display,true,blink);
+            return;
+        }
         Layout(text);
         int width=Math.Max(1,field.Width-13);
         int cursor=editing?caret:text.Length;
@@ -102,17 +118,18 @@ internal sealed class SearchSelection
         int end=first;
         while(end<text.Length){int next=Next(end,1);if(Width(first,next)>width)break;end=next;}
         var pos=new Vector2(field.X+6,field.Center.Y);
+        if (editing) TerminalSearchKeyboard.AnchorIme((int)(pos.X + Width(first, Math.Clamp(caret, first, end))), field);
         int left=Math.Clamp(Left,first,end),right=Math.Clamp(Right,first,end);
         void Part(int a,int b,Color color,Vector2 offset){
             if(a<b)TerminalFont.Draw(batch,text[a..b],pos+new Vector2(Width(first,a),0)+offset,color,Scale,0,.5f);
         }
         if(editing && left<right){
             var fill=TextureAssets.MagicPixel.Value;
-            var area=new Rectangle((int)(pos.X+Width(first,left)),field.Y+field.Height/4,
-                Math.Max(1,(int)Math.Ceiling(Width(first,right)-Width(first,left))),Math.Max(1,field.Height/2+1));
-            batch.Draw(fill,area,new Color(11,40,50));
+            var area=new Rectangle((int)(pos.X+Width(first,left)),field.Y+3,
+                Math.Max(1,(int)Math.Ceiling(Width(first,right)-Width(first,left))),Math.Max(1,field.Height-6));
+            batch.Draw(fill,area,new Color(31,76,102));
             Part(first,left,Color.White,Vector2.Zero);
-            Part(left,right,new Color(60,88,99),new Vector2(1,1));
+            
             Part(left,right,new Color(208,236,247),Vector2.Zero);
             Part(right,end,Color.White,Vector2.Zero);
         }else{

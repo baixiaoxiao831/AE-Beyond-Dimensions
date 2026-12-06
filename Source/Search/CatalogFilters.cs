@@ -35,6 +35,7 @@ internal sealed class CatalogFilters
             Tags.TryAdd(Terraria.Localization.Language.GetTextValue(filter.GetDisplayNameKey()), members);
         }
         OrderedItems = ids.OrderBy(id => NativeRanks.GetValueOrDefault(id, int.MaxValue)).ToArray();
+        TerminalFilters.RegisterTags(Tags);
         foreach (var (key, groupId) in RecipeGroup.recipeGroupIDs)
         {
             if (!Tags.TryGetValue(key, out var items)) Tags[key] = items = new();

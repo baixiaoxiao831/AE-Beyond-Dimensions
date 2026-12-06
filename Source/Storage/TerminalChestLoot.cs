@@ -40,6 +40,10 @@ public sealed class TerminalChestLoot : ModSystem
     private static void RouteBagReward(Deliver original,object receiver,Item reward)
     {
         var p=Main.LocalPlayer;
+        if(ImproveGamePickup.CanAccept(p,reward)){
+            original(receiver,reward);
+            return;
+        }
         if(TeamSupply.Active && !reward.IsAir && !ItemID.Sets.IsAPickup[reward.type] && p.GetModPlayer<TerminalMagnet>().Available){
             var item=reward.Clone();
             var mode=p.GetModPlayer<TerminalMagnet>().Route;
@@ -61,13 +65,18 @@ public sealed class TerminalChestLoot : ModSystem
     }
     private static void RouteWandContents(SpawnContents original,int x,int y,ref Item item,string context)
     {
-        if(context=="ChestBrokenFromBlastsWand" && Main.netMode==NetmodeID.Server && wandPlayer!=null && TeamSupply.RouteWand(wandPlayer,item)){
-            item=new Item();return;
+        if(context=="ChestBrokenFromBlastsWand"){
+            if(Main.netMode==NetmodeID.Server && wandPlayer!=null && TeamSupply.RouteWand(wandPlayer,item,x,y)){
+                item=new Item();return;
+            }
+            if(Main.netMode==NetmodeID.SinglePlayer && MagnetPickup.Route(item,Main.LocalPlayer)){
+                ImproveGamePickup.Store(Main.LocalPlayer,item);
+                if(item.IsAir || MagnetPickup.TryCollect(item,Main.LocalPlayer)){
+                    item=new Item();return;
+                }
+            }
         }
-        if (context=="ChestBrokenFromBlastsWand" && Main.netMode==NetmodeID.SinglePlayer &&
-            MagnetPickup.TryCollect(item,Main.LocalPlayer))
-            item=new Item();
-        else original(x,y,ref item,context);
+        original(x,y,ref item,context);
     }
 
     private static bool UseTerminal(Player player) =>

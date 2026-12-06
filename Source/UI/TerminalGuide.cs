@@ -123,20 +123,22 @@ public sealed class TerminalGuide : ModSystem
     private bool Draw()
     {
         var batch=Main.spriteBatch;
-        TerminalSkin.BeginPixelBatch(batch);
+        TerminalSkin.BeginPixelBatch(batch,SamplerState.LinearClamp);
         var viewport=batch.GraphicsDevice.Viewport;
         var extent=Vector2.Transform(new Vector2(viewport.Width,viewport.Height),Matrix.Invert(Main.UIScaleMatrix));
         var screen=new Rectangle(0,0,(int)Math.Ceiling(extent.X),(int)Math.Ceiling(extent.Y));
 
         var mouse=Main.MouseScreen.ToPoint();
         var accent=new Color(65,218,235);
-        float scale=screen.Width<600?.68f:.84f;
+        float scale=Math.Clamp(screen.Width / 1300f, .94f, 1.24f);
+        float headingScale=scale*1.13f;
         void Fill(Rectangle rect,Color color)=>batch.Draw(TextureAssets.MagicPixel.Value,rect,color);
         void Label(string s,int x,int y,Color c)=>TerminalFont.Draw(batch,s,new Vector2(x,y),c,scale);
         bool Button(Rectangle rect,string s,bool active=false){
             bool over=rect.Contains(mouse);
             if(over||active)Fill(rect,new Color(49,53,53));
-            Label(s,rect.X+4,rect.Y+2,over||active?accent:Color.White);
+            float fit=Math.Min(scale,(rect.Width-8)/Math.Max(1,TerminalFont.Measure(s).X));
+            TerminalFont.Draw(batch,s,new Vector2(rect.X+4,rect.Center.Y),over||active?accent:Color.White,fit,0,.5f);
             if(!over||!Main.mouseLeft||!Main.mouseLeftRelease)return false;
             Main.mouseLeftRelease=false;TerminalSounds.PlayClick();return true;
         }
@@ -145,7 +147,7 @@ public sealed class TerminalGuide : ModSystem
         Fill(screen,new Color(12,13,10)*.91f);
         Fill(new Rectangle(0,bar-2,screen.Width,2),Color.Gray);
         Fill(new Rectangle(edge,bar,screen.Width-edge,screen.Height-2*bar),Color.White*.045f);
-        Label(Text[page],pad,(bar-26)/2,Color.White);
+        TerminalFont.Draw(batch,Text[page],new Vector2(pad,bar/2),Color.White,headingScale,0,.5f);
         var tools=Mod.Assets.Request<Texture2D>("Assets/GuideTools").Value;
         for(int i=0;i<5;i++){
             int hit=Math.Min(bar,screen.Width/10),size=hit/2;
@@ -180,7 +182,7 @@ public sealed class TerminalGuide : ModSystem
             y+=step;
             Group("slots",ref slots,"install");Group("cards",ref cards,CardPages);Group("crafting",ref crafting,"order","plan");
         }
-        int x=edge+pad,width=Math.Max(40,screen.Width-x-pad),top=bar+pad;
+        int x=edge+pad,width=Math.Max(40,screen.Width-x-pad-10),top=bar+pad;
         string attribution=Text["from"]+" "+Mod.DisplayNameClean;
         Label(attribution,screen.Width-pad-(int)(TerminalFont.Measure(attribution,scale).X),screen.Height-bar,Color.LightGray);
         if(page is "index" or "slots" or "crafting" or "search"){
@@ -204,7 +206,7 @@ public sealed class TerminalGuide : ModSystem
             foreach(var paragraph in s.Split('\n')){
                 string line="";
                 foreach(Match m in Regex.Matches(paragraph,@"[A-Za-z0-9'’-]+|.")){
-                    if(line.Length>0 && TerminalFont.Measure(line+m.Value,scale).X>width){lines.Add((line.TrimEnd(),heading));line="";}
+                    if(line.Length>0 && TerminalFont.Measure(line+m.Value,heading?headingScale:scale).X>width){lines.Add((line.TrimEnd(),heading));line="";}
                     if(line.Length!=0||m.Value!=" ")line+=m.Value;
                 }
                 lines.Add((line,heading));
@@ -233,7 +235,7 @@ public sealed class TerminalGuide : ModSystem
             }
             wrapKey=key;
         }
-        int lineHeight=(int)Math.Ceiling(TerminalFont.Measure("Ag",scale).Y)+4;
+        int lineHeight=(int)Math.Ceiling(TerminalFont.Measure("Ag",headingScale).Y)+5;
         int EndHeight((string Value,bool Heading) row)=>row.Value.StartsWith("@icon/")?54:lineHeight;
         int max=Math.Max(0,lines.Sum(EndHeight)-(screen.Height-top-bar));
         if(page=="cards"){
@@ -258,8 +260,8 @@ public sealed class TerminalGuide : ModSystem
                     var art=Mod.Assets.Request<Texture2D>("Assets/Magnet/"+icon).Value;
                     batch.Draw(art,new Rectangle(x,rowY,48,48),Color.White);
                 }else{
-                    Label(row.Value,x,rowY,row.Heading?Color.White:Color.LightGray);
-                    if(row.Heading)Fill(new Rectangle(x,rowY+lineHeight-3,(int)(TerminalFont.Measure(row.Value,scale).X),1),Color.Gray);
+                    TerminalFont.Draw(batch,row.Value,new Vector2(x,rowY),row.Heading?Color.White:new Color(232,232,232),row.Heading?headingScale:scale);
+                    if(row.Heading)Fill(new Rectangle(x,rowY+lineHeight-3,(int)(TerminalFont.Measure(row.Value,headingScale).X),1),Color.Gray);
                 }
             }
             rowY+=height;

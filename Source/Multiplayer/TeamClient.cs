@@ -25,12 +25,23 @@ internal static class TeamClient
     private static int token,seq,sent,revision,product;
     internal static int Team;
     internal static Item[] Stock=Array.Empty<Item>();
+    private sealed record StockInfo(long Rank,long Receipt);
+    private static readonly System.Runtime.CompilerServices.ConditionalWeakTable<Item,StockInfo> stockInfo=new();
+    internal static long Receipt,DisplayedReceipt;
+    private static readonly Dictionary<int,long> dismissed=new();
+    internal static int[] LatestTypes=Array.Empty<int>();
+    internal static long Rank(int index)=>stockInfo.TryGetValue(Stock[index],out var info)?info.Rank:0;
+    internal static bool IsBatch(int index)=>Receipt!=0 && dismissed.GetValueOrDefault(Team)!=Receipt &&
+        stockInfo.TryGetValue(Stock[index],out var info) && info.Receipt==Receipt;
+    internal static bool BatchVisible=>Receipt!=0 && dismissed.GetValueOrDefault(Team)!=Receipt;
     internal static List<Item> Stations=new(),Orders=new();
     internal static (int Type,long Count)[] Preview=Array.Empty<(int,long)>();
     private static readonly bool[] dirtyTabs=new bool[3];
     private static readonly List<Item>[] incoming={new(),new(),new()};
     private static TerminalSystem SystemUI=>ModContent.GetInstance<TerminalSystem>();
     internal static void Reset(){
+        if(DisplayedReceipt!=0)dismissed[Team]=DisplayedReceipt;
+        DisplayedReceipt=0;
         if(Open && !Main.dedServ)Main.LocalPlayer.GetModPlayer<TerminalBench>().ClearRemote();
         Open=opening=false;pendingBench=-1;product=seq=sent=0;Orders=new();Preview=Array.Empty<(int,long)>();dirtyTabs[2]=true;
     }
@@ -74,7 +85,7 @@ internal static class TeamClient
         if(pins.Count>5000)return false;
         return Send(TeamOp.Order,w=>{
             w.Write(type);w.Write(quantity);w.Write(p.GetModPlayer<TerminalSearchSettings>().UseEquipment);
-            w.Write(TerminalOrders.NewGroupsFirst?.Invoke()==true);w.Write((ushort)pins.Count);
+            w.Write(TerminalOrders.NewGroupsFirst?.Invoke()==true);w.Write(p.GetModPlayer<TerminalSearchSettings>().DeliverToBag);w.Write((ushort)pins.Count);
             foreach(var (recipe,slot,choice) in pins){w.Write(recipe);w.Write(slot);w.Write(choice);}
         });
     }
@@ -95,6 +106,12 @@ internal static class TeamClient
         }
         if(op==TeamOp.EquippedSlot){SharedActions.ReceiveEquipment(id,r);return;}
         if(op==TeamOp.BenchView){Main.LocalPlayer.GetModPlayer<TerminalBench>().ReceiveBench(r,InSession(id));return;}
+        if(op==TeamOp.BenchItem){
+            var ticket=new Guid(r.ReadBytes(16));
+            var output=ItemIO.Receive(r,true,true);
+            Main.LocalPlayer.GetModPlayer<TerminalBench>().ReceiveCraft(ticket,output,InSession(id));
+            return;
+        }
         if(op==TeamOp.ForgeItem){
             var ticket=new Guid(r.ReadBytes(16));
             var item=ItemIO.Receive(r,true,true);
@@ -108,13 +125,14 @@ internal static class TeamClient
         }
         bool view=op is TeamOp.ViewPatch or TeamOp.ViewCommit;
         bool passive=view && r.ReadBoolean();
+        bool locked=op==TeamOp.Closed && r.ReadBoolean();
         if(!passive && (id!=token || !Open && !opening))return;
         if(op==TeamOp.WrongController){
             Main.NewText(TerminalText.Get("无法打开这台控制器，请确认距离和队伍颜色。"));
             if(Open)SystemUI.EndTeamVisit();Reset();return;
         }
         if(op==TeamOp.Closed){
-            if(r.ReadBoolean())Main.NewText(TerminalText.Get("制作并放置 ME 控制器，右键激活后解锁终端。"));
+            if(locked)Main.NewText(TerminalText.Get("制作并放置 ME 控制器，右键激活后解锁终端。"));
             if(Open)SystemUI.EndTeamVisit();
             Reset();return;
         }
@@ -132,6 +150,7 @@ internal static class TeamClient
             for(int i=0;i<count;i++){
                 var item=new Item(r.ReadInt32());item.stack=r.ReadInt32();item.prefix=r.ReadInt32();
                 item.favorited=r.ReadBoolean();added[i]=item;
+                if(tab==0)stockInfo.Add(item,new(r.ReadInt64(),r.ReadInt64()));
             }
             if(remove==count){for(int i=0;i<count;i++)rows[start+i]=added[i];}
             else if(count>0)rows.InsertRange(start,added);
@@ -140,11 +159,19 @@ internal static class TeamClient
         }
         int acknowledged=r.ReadInt32(),version=r.ReadInt32();
         CompletedView=r.ReadInt64();
-        if(dirtyTabs[0])Stock=incoming[0].ToArray();
+        if(dirtyTabs[0]){
+            Stock=incoming[0].ToArray();
+            var delivered=Stock.Where(i=>stockInfo.TryGetValue(i,out var info) && info.Receipt!=0).ToArray();
+            Receipt=delivered.Length>0 && stockInfo.TryGetValue(delivered[0],out var info)?info.Receipt:0;
+            LatestTypes=delivered.Select(i=>i.type).Distinct().ToArray();
+        }
         if(dirtyTabs[1])Stations=new(incoming[1]);
-        if(dirtyTabs[2])Orders=new(incoming[2]);
+        if(dirtyTabs[2]){
+            Orders=new(incoming[2]);
+            var preview=Orders.GroupBy(i=>i.type).Select(g=>(g.Key,g.Sum(i=>(long)i.stack))).ToArray();
+            if(!Preview.SequenceEqual(preview))Preview=preview;
+        }
         Array.Clear(dirtyTabs);
-        Preview=Orders.GroupBy(i=>i.type).Select(g=>(g.Key,g.Sum(i=>(long)i.stack))).ToArray();
         InventoryTeam=team;
         if(passive)return;
         Team=team;seq=acknowledged;sent=Math.Max(sent,seq);revision=version;

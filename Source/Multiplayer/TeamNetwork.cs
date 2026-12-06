@@ -10,7 +10,7 @@ using Terraria.ModLoader.IO;
 
 namespace AEBeyondDimensions;
 
-internal enum TeamOp : byte { Open, Close, Page, Deposit, Withdraw, Order, Cancel, Snapshot, Closed, BagSlot, Accepted, NativeAction, Pause, Subscribe, Access, Detail, DetailEnd, AmmoRequest, AmmoGrant, AmmoUsed, AmmoReturn, Collect, CollectResult, AmmoBalance, ChestLoot, SweepDeposit, WrongController, ImportOffer, ImportBegin, ImportRequest, ImportPart, ImportReceipt, CancelGroup, ReorderGroups, SharedAction, BenchView, EquippedSlot, ForgeItem, ExternalImport, ImportResult, MagnetPrefs, InventoryPreview, ForgeReceipt, ViewPatch, ViewCommit }
+internal enum TeamOp : byte { Open, Close, Page, Deposit, Withdraw, Order, Cancel, Snapshot, Closed, BagSlot, Accepted, NativeAction, Pause, Subscribe, Access, Detail, DetailEnd, AmmoRequest, AmmoGrant, AmmoUsed, AmmoReturn, Collect, CollectResult, AmmoBalance, ChestLoot, SweepDeposit, WrongController, ImportOffer, ImportBegin, ImportRequest, ImportPart, ImportReceipt, CancelGroup, ReorderGroups, SharedAction, BenchView, EquippedSlot, ForgeItem, ExternalImport, ImportResult, MagnetPrefs, InventoryPreview, ForgeReceipt, ViewPatch, ViewCommit, BenchItem }
 internal enum TeamTab : byte { Stock, Stations, Orders }
 internal static class TeamNetwork
 {
@@ -20,6 +20,21 @@ internal static class TeamNetwork
         internal string Key="";
         internal int Token, Sequence, Page;
         internal TeamTab Tab;
+    }
+    internal static Player? DeliveryPlayer(int team,string key){
+        if(!Guid.TryParseExact(key,"N",out var id))return null;
+        foreach(var p in Main.ActivePlayers)
+            if(!p.dead && p.team==team && owners.TryGetValue(p.whoAmI,out var owner) && owner==id)return p;
+        return null;
+    }
+    internal static void SyncDelivery(Player player,(int type,int stack,int prefix)[] before){
+        for(int i=0;i<before.Length;i++){
+            var item=player.inventory[i];
+            if(before[i]==(item.type,item.stack,item.prefix))continue;
+            var packet=Packet(TeamOp.BagSlot,0);
+            packet.Write((byte)i);ItemIO.Send(item,packet,true);packet.Send(player.whoAmI);
+            NetMessage.SendData(MessageID.SyncEquipment,-1,player.whoAmI,null,player.whoAmI,i);
+        }
     }
     internal static Guid Owner(int who)=>owners[who];
     private static readonly Dictionary<int,Guid> owners=new();
@@ -90,7 +105,7 @@ internal static class TeamNetwork
             ModContent.GetInstance<ExternalStorageImport>().Server(player,token,reader.ReadByte(),reader.ReadInt32());return;
         }
         if(op==TeamOp.MagnetPrefs){
-            TeamSupply.SetMagnet(player,token,reader.ReadInt32());return;
+            TeamSupply.SetMagnet(player,token,reader);return;
         }
         if(op==TeamOp.ChestLoot){
             int index=reader.ReadInt32(),x=reader.ReadInt32(),y=reader.ReadInt32();
@@ -138,6 +153,7 @@ internal static class TeamNetwork
             sessions[who]=opened;
             if(!TeamWorld.Banks.TryGetValue(key,out var bank))TeamWorld.Banks[key]=bank=new();
             if(!watching.TryGetValue(who,out var watchedKey) || watchedKey!=key)Subscribe(player,id);
+            TerminalWorkArea.RecoverDuplicates(bank.Stations,bank.Store);
             SendView(who,opened,bank,clientView:clientView);ForgeTransfers.Resend(id,who,token);LegacyStockTransfer.Offer(who,token,key);return;
         }
         if(op==TeamOp.Close){
@@ -149,7 +165,7 @@ internal static class TeamNetwork
         if(native)op=(TeamOp)reader.ReadByte();
         TeamTab target=default;int offset=0,slotIndex=0,itemType=0,quantity=0,itemPrefix=0;
         if(native || op==TeamOp.Page){target=(TeamTab)reader.ReadByte();offset=reader.ReadInt32();}
-        SharedAction action=default;bool equipped=false,first=false;List<TagCompound> pins=null;
+        SharedAction action=default;bool equipped=false,first=false,toBag=false;List<TagCompound> pins=null;
         switch(op){
             case TeamOp.SharedAction:action=(SharedAction)reader.ReadByte();slotIndex=reader.ReadInt32();equipped=reader.ReadBoolean();break;
             case TeamOp.Deposit:
@@ -157,7 +173,7 @@ internal static class TeamNetwork
             case TeamOp.Withdraw:case TeamOp.Cancel:case TeamOp.Pause:
                 slotIndex=reader.ReadByte();break;
             case TeamOp.Order:
-                itemType=reader.ReadInt32();quantity=reader.ReadInt32();equipped=reader.ReadBoolean();first=reader.ReadBoolean();pins=InstantCraft.ReadRoute(reader);break;
+                itemType=reader.ReadInt32();quantity=reader.ReadInt32();equipped=reader.ReadBoolean();first=reader.ReadBoolean();toBag=reader.ReadBoolean();pins=InstantCraft.ReadRoute(reader);break;
         }
         if(!sessions.TryGetValue(who,out var s) || s.Token!=token)return;
         if(s.Key!=TeamWorld.KeyFor(player.team,owners[who])){Close(who,token);return;}
@@ -179,7 +195,7 @@ internal static class TeamNetwork
         if(op==TeamOp.SharedAction){
             player.GetModPlayer<TerminalSearchSettings>().UseEquipment=equipped;
             void Perform()=>changed=SharedActions.Run(player,data,s.Key,token,action,slotIndex);
-            if(equipped && action is SharedAction.FillBench or SharedAction.CraftBench)SharedActions.WithEquipmentSync(player,Perform);
+            if(equipped && action is SharedAction.SelectCatalogRecipe or SharedAction.FillBench or SharedAction.CraftBench)SharedActions.WithEquipmentSync(player,Perform);
             else Perform();
         }else if(op==TeamOp.Deposit){
             int slot=slotIndex,type=itemType,stack=quantity,prefix=itemPrefix;
@@ -188,9 +204,7 @@ internal static class TeamNetwork
                 if(!item.IsAir && !item.favorited && item.type==type && item.stack==stack && item.prefix==prefix){
                     if(s.Tab==TeamTab.Stock){
                         data.Store(item.Clone());player.inventory[slot]=new();changed=true;
-                    }else if(TerminalWorkArea.IsStationOutput(item) && !data.Stations.Any(i=>i.type==type)){
-                        data.Stations.Add(ItemLoader.TransferWithLimit(item,1));changed=true;
-                    }
+                    }else changed=TerminalWorkArea.InstallStation(data.Stations,item,data.Store,out _);
                 }
             }
         }else if(op==TeamOp.Withdraw || op==TeamOp.Cancel || op==TeamOp.Pause){
@@ -217,6 +231,7 @@ internal static class TeamNetwork
                 InstantCraft.RecipesFor(type).Length>0 && data.Orders.Count<128){
                 var order=new Item(type);order.stack=quantity;
                 player.GetModPlayer<TerminalSearchSettings>().UseEquipment=equipped;
+                if(toBag){data.GroupId(order);data.OrderData[order]["bagOwner"]=owners[who].ToString("N");}
                 if(pins.Count>0){data.GroupId(order);data.OrderData[order]["route"]=pins;}
                 bool made=false;
                 if(data.Orders.Count==0){
@@ -246,7 +261,7 @@ internal static class TeamNetwork
     private static List<Item> RowsFor(TeamTab tab,TeamBank b)=>tab switch{
         TeamTab.Stations=>b.Stations,TeamTab.Orders=>b.Orders,_=>b.Stock
     };
-    internal readonly record struct ViewRow(int Type,int Stack,int Prefix,bool Flag);
+    internal readonly record struct ViewRow(int Type,int Stack,int Prefix,bool Flag,long Rank=0,long Receipt=0);
     private sealed record ViewState(ViewRow[][] Tabs);
     private readonly record struct Patch(int Tab,int Start,int Remove,int Count);
     private sealed record Viewer(string Key,int Token,bool Preview,ViewState State,long Stamp);
@@ -256,7 +271,9 @@ internal static class TeamNetwork
     private static ViewState Capture(TeamBank bank){
         ViewRow[] Rows(List<Item> list,bool orders=false)=>list.Select(i=>
             new ViewRow(i.type,i.stack,i.prefix,orders?bank.Paused.Contains(i):i.favorited)).ToArray();
-        return new(new[]{Rows(TeamSupply.StockView(bank)),Rows(bank.Stations),Rows(bank.Orders,true)});
+        var stock=TeamSupply.StockView(bank).Select((item,index)=>new ViewRow(item.type,item.stack,item.prefix,item.favorited,
+            bank.DepositRank(item.type),index<bank.Stock.Count && bank.Batch.Contains(bank.Stock[index])?bank.Receipt:0)).ToArray();
+        return new(new[]{stock,Rows(bank.Stations),Rows(bank.Orders,true)});
     }
 
     private static List<Patch> Compare(ViewState previous,ViewState next){
@@ -306,6 +323,7 @@ internal static class TeamNetwork
                 for(int i=0;i<count;i++){
                     var row=current.Tabs[change.Tab][change.Start+offset+i];
                     packet.Write(row.Type);packet.Write(row.Stack);packet.Write(row.Prefix);packet.Write(row.Flag);
+                    if(change.Tab==0){packet.Write(row.Rank);packet.Write(row.Receipt);}
                 }
                 packet.Send(who);offset+=count;
             }while(offset<change.Count);

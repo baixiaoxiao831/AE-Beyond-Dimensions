@@ -24,14 +24,14 @@ public sealed class TerminalReforgePlayer : ModPlayer
     {
         if(deliveries.Count>0)tag["forgeReceipts"]=deliveries.Select(id=>id.ToString("N")).ToList();
         if (!ReforgeItem.IsAir)
-            tag["reforgeItem"] = ItemIO.Save(ReforgeItem);
+            tag["pendingForgeReturn"] = ItemIO.Save(ReforgeItem);
     }
 
     public override void LoadData(TagCompound tag)
     {
         deliveries.Clear();
         foreach(string key in tag.GetList<string>("forgeReceipts"))if(Guid.TryParse(key,out var id))deliveries.Add(id);
-        if (tag.TryGet("reforgeItem", out TagCompound saved))
+        if (tag.TryGet("pendingForgeReturn", out TagCompound saved) || tag.TryGet("reforgeItem", out saved))
             input[0] = ItemIO.Load(saved);
     }
 
@@ -40,12 +40,11 @@ public sealed class TerminalReforgePlayer : ModPlayer
     internal void ReturnInput()
     {
         if (ReforgeItem.IsAir) return;
-        var remaining = Player.GetItem(Player.whoAmI, ReforgeItem, GetItemSettings.InventoryEntityToPlayerInventorySettings);
-        if (!remaining.IsAir){
-            if(TeamSupply.Active)TerminalDelivery.Drop(Player,remaining,false);
-            else if(Main.netMode==NetmodeID.MultiplayerClient)Player.QuickSpawnItem(Player.GetSource_Misc("AE reforge return"),remaining,remaining.stack);
-            else Player.GetModPlayer<TerminalStorage>().StoreLooseItem(remaining);
-        }
+        if (Main.netMode == NetmodeID.MultiplayerClient && TeamClient.Open &&
+            TeamClient.Team == Player.team && !Player.dead)
+            TerminalDelivery.Drop(Player, ReforgeItem, false);
+        else
+            Player.GetModPlayer<TerminalStorage>().StoreLooseItem(ReforgeItem);
         input[0] = new Item();
     }
 
@@ -84,8 +83,10 @@ public sealed class TerminalReforgePlayer : ModPlayer
     }
     private void ReceiveFromBank(Item item){
 
-        if(!input[0].IsAir)TerminalDelivery.Drop(Player,input[0],false);
-        input[0]=item;Recipe.FindRecipes();
+        ReturnInput();
+        input[0]=item;
+        if (!ModContent.GetInstance<TerminalSystem>().ReforgeOpen) ReturnInput();
+        Recipe.FindRecipes();
     }
     public bool TryTransferStorage(TerminalStorage storage,int index)
     {
@@ -138,22 +139,22 @@ public sealed class TerminalReforgePlayer : ModPlayer
         bool wasEmpty = Main.mouseItem.IsAir;
         if (!TerminalCursor.HandleOccupiedCursor(input[0]))
             ItemSlot.LeftClick(input, ItemSlot.Context.PrefixItem);
-        if (wasEmpty && !Main.mouseItem.IsAir) TerminalCursor.RememberSlot(input,0);
+        if (wasEmpty && !Main.mouseItem.IsAir) TerminalCursor.RememberSlot(input,0, canReturn: () => ModContent.GetInstance<TerminalSystem>().ReforgeOpen);
         TerminalTooltip.ShowItem(input[0]);
     }
 
-    internal bool TryChoose(Item expected,int prefix)
+    internal bool TryChoose(Item expected,int prefix,bool history=false)
     {
         var item=ReforgeItem;
-        if (Player!=Main.LocalPlayer || !ReforgeChoices.Enabled || item!=expected || item.IsAir ||
+        if (Player!=Main.LocalPlayer || !ReforgeChoices.Available(history) || item!=expected || item.IsAir ||
             prefix<=0 || prefix>=PrefixLoader.PrefixCount || item.prefix==prefix || !item.Prefix(-3) || !ItemLoader.CanReforge(item)) return false;
         int price=Price;
-        if (!Player.CanAfford(price) || ReforgeChoices.Candidate(item,prefix)==null) return false;
+        if ((history ? !ReforgeChoices.HistoryOptions(item).Any(option=>option.Id==prefix) : !Player.CanAfford(price)) || ReforgeChoices.Candidate(item,prefix)==null) return false;
         var replacement=item.Clone();
         ItemLoader.PreReforge(replacement);
         replacement.ResetPrefix();
         if (!replacement.CanApplyPrefix(prefix) || !replacement.Prefix(prefix) ||
-            replacement.prefix!=prefix || !Player.BuyItem(price)) return false;
+            replacement.prefix!=prefix || (!history && !Player.BuyItem(price))) return false;
         input[0]=replacement;
         FinishReforge(replacement);
         return true;

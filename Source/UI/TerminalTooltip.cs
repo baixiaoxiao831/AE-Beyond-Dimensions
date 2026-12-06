@@ -95,7 +95,7 @@ internal static class TerminalTooltip
         int dividerSpace = detail == null ? 0 : 6;
         int availableWidth = viewport.Width - margin * 2 - shadow;
         int availableHeight = viewport.Height - margin * 2 - shadow;
-        float scale = Math.Min(.8f, Math.Min((availableWidth - paddingX * 2) / textWidth,
+        float scale = Math.Min(1f, Math.Min((availableWidth - paddingX * 2) / textWidth,
             (availableHeight - paddingY * 2 - dividerSpace) / textHeight));
         heading=TerminalFont.Measure(title,scale);
         note=detail==null ? Vector2.Zero : TerminalFont.Measure(detail,scale);

@@ -14,6 +14,9 @@ public sealed class TerminalCardConfig : ModConfig
 {
     public override ConfigScope Mode => ConfigScope.ServerSide;
 
+    [DefaultValue(true)]
+    public bool ProtectControllerExplosions { get; set; } = true;
+
     [CustomModConfigItem(typeof(ControllerShapeElement))]
     [DefaultValue(ControllerShape.Large)]
     public ControllerShape ControllerShape { get; set; } = ControllerShape.Large;
@@ -170,8 +173,14 @@ public sealed class TerminalMagnet : ModPlayer
 
 public sealed class MagnetPickup : GlobalItem
 {
+    public override void Load()
+    {
+        if (!Main.dedServ && ModLoader.HasMod("ImproveGame"))
+            On_Player.PickupItem += TeamSupply.AfterContainerPickup;
+    }
+
     private static bool Local(Player player) => player == Main.LocalPlayer && (Main.netMode == NetmodeID.SinglePlayer && SingleTerminal.Selected && player.GetModPlayer<TerminalStorage>().Unlocked || TeamSupply.Active);
-    private static bool Route(Item item, Player player)
+    internal static bool Route(Item item, Player player)
     {
         if (!Local(player) || item.IsAir || ItemID.Sets.IsAPickup[item.type]) return false;
         var magnet = player.GetModPlayer<TerminalMagnet>();
@@ -185,7 +194,9 @@ public sealed class MagnetPickup : GlobalItem
             grabRange = Math.Max(grabRange, Math.Clamp(ModContent.GetInstance<TerminalCardConfig>().MagnetRangeTiles, 0, 256) * 16);
     }
 
-    public override bool ItemSpace(Item item, Player player) => Main.netMode==NetmodeID.SinglePlayer ? Route(item,player) : TeamSupply.CanAttract(item,player);
+    public override bool ItemSpace(Item item, Player player) => Main.netMode==NetmodeID.SinglePlayer
+        ? Route(item,player) || (Local(player) && player.GetModPlayer<TerminalMagnet>().Attract && ImproveGamePickup.CanAccept(player,item))
+        : Main.netMode==NetmodeID.Server ? TeamSupply.CanReserve(item,player) : TeamSupply.CanAttract(item,player);
     public override bool CanPickup(Item item,Player player) => !TeamSupply.InterceptPickup(item,player);
     public override void OnConsumeAmmo(Item weapon,Item ammo,Player player)=>TeamSupply.Consumed(player,ammo);
 

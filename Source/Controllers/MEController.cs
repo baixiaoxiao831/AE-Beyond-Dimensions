@@ -11,6 +11,13 @@ using Terraria.Enums;
 
 namespace AEBeyondDimensions;
 
+public sealed class ControllerFoundationProtection : GlobalTile
+{
+    public override bool CanExplode(int i,int j,int type) =>
+        !ModContent.GetInstance<TerminalCardConfig>().ProtectControllerExplosions ||
+        !ControllerBinding.TryTile(i,j-1,out _);
+}
+
 public sealed class MEControllerItem : ModItem
 {
     public override string Texture => "AEBeyondDimensions/Assets/Controller/ControllerItem";
@@ -23,6 +30,17 @@ public sealed class MEControllerItem : ModItem
         _ => ModContent.TileType<LargeControllerTile>()
     };
     internal byte PlacementColor;
+    internal System.Guid LinkedBank;
+    public override bool CanStack(Item source)=>LinkedBank==System.Guid.Empty && PlacementColor==0 &&
+        source.ModItem is MEControllerItem other && other.LinkedBank==System.Guid.Empty && other.PlacementColor==0;
+    public override void SaveData(Terraria.ModLoader.IO.TagCompound tag){
+        if(LinkedBank!=System.Guid.Empty)tag["bank"]=LinkedBank.ToString("N");
+        if(PlacementColor!=0)tag["color"]=(int)PlacementColor;
+    }
+    public override void LoadData(Terraria.ModLoader.IO.TagCompound tag){
+        System.Guid.TryParse(tag.GetString("bank"),out LinkedBank);
+        PlacementColor=(byte)System.Math.Clamp(tag.GetInt("color"),0,5);
+    }
     private bool choosing;
     public override void HoldItem(Player player)
     {
@@ -76,6 +94,12 @@ public abstract class ControllerTileBase : ModTile
     public override void SetStaticDefaults()
     {
         Main.tileFrameImportant[Type] = true;
+        Main.tileLavaDeath[Type]=false;
+        TileID.Sets.CanBeClearedDuringGeneration[Type]=false;
+        TileID.Sets.CanBeClearedDuringOreRunner[Type]=false;
+        TileID.Sets.PreventsTileRemovalIfOnTopOfIt[Type]=true;
+        TileID.Sets.PreventsTileHammeringIfOnTopOfIt[Type]=true;
+        TileID.Sets.PreventsTileReplaceIfOnTopOfIt[Type]=true;
         var data=TileObjectData.newTile;
         data.CopyFrom(TileObjectData.Style1x1);
         data.Width=Columns;
@@ -84,6 +108,7 @@ public abstract class ControllerTileBase : ModTile
         data.CoordinateHeights=new int[Rows];
         System.Array.Fill(data.CoordinateHeights,16);
         if (Columns>1) data.AnchorBottom=new AnchorData(AnchorType.SolidTile|AnchorType.SolidWithTop|AnchorType.SolidSide,2,Columns/2-1);
+        data.LavaDeath=false;
         TileObjectData.addTile(Type);
         RegisterItemDrop(ModContent.ItemType<MEControllerItem>());
         AddMapEntry(new Color(99,112,134),CreateMapEntryName());
@@ -91,10 +116,27 @@ public abstract class ControllerTileBase : ModTile
         if (!Main.dedServ) lights=Mod.Assets.Request<Texture2D>("Assets/Controller/"+(Columns==1?"controller_lights":Art+"Lights"));
     }
 
+    public override bool CanExplode(int i,int j)=>!ModContent.GetInstance<TerminalCardConfig>().ProtectControllerExplosions;
+    public override bool CanReplace(int i,int j,int tileTypeBeingPlaced)=>false;
+    public override bool CanKillTile(int i,int j,ref bool blockDamaged){
+        foreach(var npc in Main.ActiveNPCs)if(npc.boss)return false;
+        return true;
+    }
+    public override System.Collections.Generic.IEnumerable<Item> GetItemDrops(int i,int j){
+        var drop=new Item(ModContent.ItemType<MEControllerItem>());
+        if(Main.netMode==NetmodeID.SinglePlayer && ControllerBinding.TryTile(i,j,out var anchor) && drop.ModItem is MEControllerItem controller){
+            controller.PlacementColor=ControllerBinding.ColorAt(anchor);
+            if(controller.PlacementColor==0 && TeamWorld.Banks.TryGetValue(ControllerBinding.Neutral(anchor),out var bank))
+                controller.LinkedBank=bank.ControllerId;
+        }
+        yield return drop;
+    }
     public override void PlaceInWorld(int i,int j,Item item){
         if(Main.netMode==NetmodeID.SinglePlayer && item.ModItem is MEControllerItem controller &&
-           controller.PlacementColor!=0 && ControllerBinding.TryTile(i,j,out var anchor))
-            ControllerBinding.OpenFor(anchor,controller.PlacementColor);
+           ControllerBinding.TryTile(i,j,out var anchor)){
+            if(controller.PlacementColor!=0)ControllerBinding.OpenFor(anchor,controller.PlacementColor);
+            else SingleTerminal.Relocate(Main.LocalPlayer,anchor,controller.LinkedBank);
+        }
     }
     public override bool RightClick(int i,int j)
     {

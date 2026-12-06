@@ -10,10 +10,10 @@ namespace AEBeyondDimensions;
 
 internal static class TerminalSkin
 {
-    internal static void BeginPixelBatch(SpriteBatch batch)
+    internal static void BeginPixelBatch(SpriteBatch batch, SamplerState? sampler=null)
     {
         batch.End();
-        batch.Begin(SpriteSortMode.Deferred,BlendState.AlphaBlend,SamplerState.PointClamp,
+        batch.Begin(SpriteSortMode.Deferred,BlendState.AlphaBlend,sampler ?? SamplerState.PointClamp,
             DepthStencilState.None,RasterizerState.CullNone,null,Main.UIScaleMatrix);
     }
 
@@ -70,8 +70,6 @@ internal static class TerminalSkin
         if (item.favorited) FavoriteLock(batch,p,size);
         if (item.stack<=1) return;
         var text=StoragePane.FormatStockCount(item.stack);
-        var font=FontAssets.ItemStack.Value;
-        float scale=Math.Min(.75f,(size-4)/Math.Max(1,TerminalFont.Measure(text).X));
-        TerminalFont.Draw(batch,text,p+new Vector2(size-3,size-2),Color.White,scale,1,1);
+        TerminalFont.Count(batch,text,p+new Vector2(size-3,size-2),size-4, maxScale: .75f);
     }
 }

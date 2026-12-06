@@ -68,6 +68,11 @@ Mods: {
 					Tooltip: 点击图片并保存，之后放置的控制器会使用所选结构。尺寸单位为格。
 				}
 
+				ProtectControllerExplosions: {
+					Label: 保护 ME 控制器免受爆炸破坏
+					Tooltip: 开启后，炸弹等爆炸物无法直接炸毁控制器。
+				}
+
 				MagnetRangeTiles: {
 					Label: 磁力拾取范围（格）
 					Tooltip: 开启磁力时，拾取范围至少为此格数。每格为 16 像素，设为 0 时沿用现有拾取范围。

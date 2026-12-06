@@ -42,7 +42,11 @@ public sealed class TerminalStorage : ModPlayer
     private int descendingMask=3;
     internal bool Descending => (descendingMask & (1 << (int)Order)) != 0;
     internal void ToggleDirection() => descendingMask ^= 1 << (int)Order;
-    internal void NoteDeposit(int type) => lastDeposit[type]=++sequence;
+    private TeamBank selectedBank;
+    internal void NoteDeposit(int type){
+        if(selectedBank!=null)selectedBank.NoteDeposit(type);
+        else lastDeposit[type]=++sequence;
+    }
     private Item[]? characterSlots;
     internal Item[] CharacterSlots=>characterSlots ?? slots;
     internal void SelectStock(TeamBank bank){
@@ -50,8 +54,12 @@ public sealed class TerminalStorage : ModPlayer
         slots=bank.Stock.ToArray();
         EnsureSpace(Math.Max(BlockSize,slots.Length));
         ClearReceipts();
+        selectedBank=bank;
+        for(int i=0;i<bank.Stock.Count;i++)if(bank.Batch.Contains(slots[i]))batchSlots[i]=slots[i];
+        latestTypes=batchSlots.Values.Select(i=>i.type).Distinct().ToArray();
     }
     internal void ReleaseStock(){
+        selectedBank=null;
         if(characterSlots!=null){slots=characterSlots;characterSlots=null;ClearReceipts();}
     }
     private void ClearReceipts(){batchSlots.Clear();latestTypes=Array.Empty<int>();batchDisplayed=false;receivedAt++;}
@@ -59,19 +67,23 @@ public sealed class TerminalStorage : ModPlayer
     internal void WithBank(TeamBank bank,Action action){
         var saved=slots;var work=Player.GetModPlayer<TerminalWorkArea>();
         var stations=work.Stations;
-        slots=bank.Stock.ToArray();work.Stations=bank.Stations;Serving=true;
+        var previousBank=selectedBank;
+        selectedBank=bank;slots=bank.Stock.ToArray();work.Stations=bank.Stations;Serving=true;
         try{action();}finally{
             bank.Stock=slots.Where(i=>!i.IsAir).ToList();slots=saved;
-            work.Stations=stations;Serving=false;
+            work.Stations=stations;Serving=false;selectedBank=previousBank;
         }
     }
     internal Item[] Slots => slots;
     internal Item[] DisplaySlots=>TeamClient.Open?TeamClient.Stock:slots;
-    internal IReadOnlyList<int> LatestTypes => latestTypes;
-    internal long ReceiptStamp => receivedAt;
+    internal IReadOnlyList<int> LatestTypes => TeamClient.Open?TeamClient.LatestTypes:latestTypes;
+    internal long ReceiptStamp => TeamClient.Open?TeamClient.Receipt:receivedAt;
     internal bool HasPinnedItems => batchSlots.Keys.Any(IsBatch);
 
-    internal void MarkDeliveryDisplayed() => batchDisplayed = true;
+    internal void MarkDeliveryDisplayed(){
+        if(TeamClient.Open)TeamClient.DisplayedReceipt=TeamClient.Receipt;
+        else batchDisplayed=true;
+    }
 
     private Item? firstHeld, firstTarget;
     private int firstSlot;
@@ -104,8 +116,10 @@ public sealed class TerminalStorage : ModPlayer
 
     internal void BeginTerminalVisit()
     {
+        TerminalWorkArea.RecoverDuplicates(Player.GetModPlayer<TerminalWorkArea>().Stations, StoreLooseItem);
         firstHeld=firstTarget=null;
         if (!batchDisplayed) return;
+        selectedBank?.Batch.Clear();
         batchSlots.Clear();
         latestTypes = Array.Empty<int>();
         batchDisplayed = false;
@@ -196,7 +210,7 @@ public sealed class TerminalStorage : ModPlayer
     // receipt consumes them. Keep independent ItemIO data even for equal types and prefixes.
     public bool TryReceiveOrderOutputs(params Item[] outputs) => ReceiveOutputs(outputs,0);
 
-    internal bool ReceiveOutputs(Item[] outputs,int stationOutput)
+    internal bool ReceiveOutputs(Item[] outputs,int stationOutput,bool? bag=null)
     {
         if (!Local || outputs == null || outputs.Length == 0) return false;
         var seen = new HashSet<Item>(ReferenceEqualityComparer.Instance);
@@ -222,19 +236,22 @@ public sealed class TerminalStorage : ModPlayer
         batchDisplayed=false;
         latestTypes=copies.Select(item => item.type).Distinct().ToArray();
         int write=0;
+        selectedBank?.NewReceipt();
+        bool toBag=bag??Player.GetModPlayer<TerminalSearchSettings>().DeliverToBag;
         foreach (var copy in copies) {
-            if(copy.type==stationOutput) Player.GetModPlayer<TerminalWorkArea>().StoreStation(copy);
+            if(!toBag && copy.type==stationOutput) Player.GetModPlayer<TerminalWorkArea>().StoreStation(copy);
             if(copy.IsAir)continue;
             while (write<slots.Length && !slots[write].IsAir) write++;
             EnsureSpace(checked(write+1));
             batchSlots[write]=slots[write]=copy;
+            selectedBank?.Batch.Add(copy);
             NoteDeposit(copy.type);
             write++;
         }
         foreach (var original in outputs) original.TurnToAir();
         receivedAt=Stopwatch.GetTimestamp();
         try {
-            if (Player.GetModPlayer<TerminalSearchSettings>().DeliverToBag)
+            if (toBag)
                 foreach (int index in batchSlots.Keys.ToArray()) Withdraw(index,lootAll:true);
             Recipe.FindRecipes();
         } catch (Exception error) {
@@ -376,7 +393,8 @@ public sealed class TerminalStorage : ModPlayer
         if (moved && !Serving) { SoundEngine.PlaySound(SoundID.Grab); Recipe.FindRecipes(); }
     }
 
-    internal bool IsBatch(int index) => !TeamClient.Open && batchSlots.TryGetValue(index,out var expected) &&
+    internal bool IsBatch(int index) => TeamClient.Open ? TeamClient.IsBatch(index) : Serving ?
+        selectedBank.Batch.Contains(slots[index]) : batchSlots.TryGetValue(index,out var expected) &&
         ReferenceEquals(expected,slots[index]) && !expected.IsAir;
 
     internal Item ReturnCursorItem(int index, long receipt, Item item)
@@ -424,10 +442,11 @@ public sealed class TerminalStorage : ModPlayer
                 && (!pin || !detailBatch.HasValue || detailBatch==IsBatch(p.index))
                 && (search.Length==0 || 
                     searchFilter.Matches(p.item,search)));
-        var groups = entries.GroupBy(p => (p.item.type, prefix:detailType.HasValue ? p.item.prefix : -1, delivered:pin && IsBatch(p.index)));
+        static bool Individual(Item item) => item.maxStack == 1 && (item.accessory || item.damage > 0);
+        var groups = entries.GroupBy(p => (p.item.type, prefix:detailType.HasValue ? p.item.prefix : -1, instance:detailType.HasValue && Individual(p.item) ? p.index : -1, delivered:pin && IsBatch(p.index)));
         var cells = groups.Select(g => {
             var first = g.First();
-            bool variants = !detailType.HasValue && g.Any(p => p.item.prefix != first.item.prefix);
+            bool variants = !detailType.HasValue && g.Skip(1).Any(p => Individual(p.item) || p.item.prefix != first.item.prefix);
             var best = variants || detailType.HasValue
                 ? g.MaxBy(p => TerminalReforgePlayer.Quote(Player,p.item)) : first;
             return new Cell(best.index,g.Key.type,g.Key.prefix,g.Sum(p => (long)p.item.stack),variants,g.Key.delivered);
@@ -439,7 +458,8 @@ public sealed class TerminalStorage : ModPlayer
             return (Descending ? cells.OrderByDescending(c=>Lang.GetItemNameValue(c.Type),comparer)
                 : cells.OrderBy(c=>Lang.GetItemNameValue(c.Type),comparer)).ToList();
         }
-        long Key(Cell c) => Order==SortOrder.Quantity ? c.Count : lastDeposit.GetValueOrDefault(c.Type);
+        long Key(Cell c) => Order==SortOrder.Quantity ? c.Count : TeamClient.Open ? TeamClient.Rank(c.Index) :
+            selectedBank?.DepositRank(c.Type) ?? lastDeposit.GetValueOrDefault(c.Type);
         return (Descending ? cells.OrderByDescending(Key) : cells.OrderBy(Key)).ToList();
     }
 }

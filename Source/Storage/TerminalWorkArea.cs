@@ -14,6 +14,7 @@ public sealed class TerminalWorkArea : ModPlayer
     internal List<Item> Stations { get; set; } = new();
     internal Item[] ShimmerInput { get; private set; } = new[] { new Item() };
     internal List<Item> Products { get; private set; } = new();
+    internal bool AutoShimmer {get;set;}
 
     private List<Item>? characterStations;
     internal void SelectStations(TeamBank bank){characterStations??=Stations;Stations=bank.Stations;}
@@ -27,6 +28,7 @@ public sealed class TerminalWorkArea : ModPlayer
 
     public override void SaveData(TagCompound tag)
     {
+        if(AutoShimmer)tag["autoShimmer"]=true;
         tag["stations"] = (characterStations ?? Stations).Select(ItemIO.Save).ToList();
         tag["products"] = Products.Select(ItemIO.Save).ToList();
         if (!ShimmerInput[0].IsAir) tag["input"] = ItemIO.Save(ShimmerInput[0]);
@@ -34,6 +36,7 @@ public sealed class TerminalWorkArea : ModPlayer
 
     public override void LoadData(TagCompound tag)
     {
+        AutoShimmer=tag.GetBool("autoShimmer");
         Stations = tag.GetList<TagCompound>("stations").Select(ItemIO.Load).Where(i => !i.IsAir).ToList();
         Products = tag.GetList<TagCompound>("products").Select(ItemIO.Load).Where(i => !i.IsAir).ToList();
         ShimmerInput[0] = tag.TryGet("input", out TagCompound input) ? ItemIO.Load(input) : new Item();
@@ -42,16 +45,23 @@ public sealed class TerminalWorkArea : ModPlayer
     internal bool StoreStation(Item source)
         => StoreStation(source, out _);
 
-    internal bool StoreStation(Item source, out bool duplicate)
+    internal bool StoreStation(Item source, out bool duplicate) =>
+        InstallStation(Stations, source, Player.GetModPlayer<TerminalStorage>().StoreLooseItem, out duplicate);
+
+    internal static bool InstallStation(List<Item> stations, Item source, Action<Item> storeReplaced, out bool duplicate)
     {
         duplicate = false;
         if (source.IsAir || source.favorited)
             return false;
+        if (stations.Any(i => !i.IsAir && i.type == source.type)) {
+            duplicate = true;
+            return false;
+        }
         var capabilities = Resolve(source,new HashSet<int>(),null,out bool composite);
         if (capabilities.Count == 0) return false;
         var remaining = new HashSet<int>(capabilities);
         var replaced = new List<Item>();
-        foreach (var installed in Stations)
+        foreach (var installed in stations)
         {
             var existing = ResolveStation(installed);
             remaining.ExceptWith(existing);
@@ -66,15 +76,34 @@ public sealed class TerminalWorkArea : ModPlayer
         }
         duplicate = remaining.Count == 0 && replaced.Count == 0;
         if (duplicate) return false;
-        Stations.Add(ItemLoader.TransferWithLimit(source, 1));
+        stations.Add(ItemLoader.TransferWithLimit(source, 1));
         if (source.stack <= 0) source.TurnToAir();
-        var storage = Player.GetModPlayer<TerminalStorage>();
         foreach (var old in replaced)
         {
-            Stations.Remove(old);
-            storage.StoreLooseItem(old);
+            stations.Remove(old);
+            storeReplaced(old);
         }
         return true;
+    }
+
+    // Older saves may contain whole stacks or multiple styles of the same workstation.
+    internal static void RecoverDuplicates(List<Item> stations, Action<Item> store)
+    {
+        for (int i = 0; i < stations.Count; i++) {
+            var item = stations[i];
+            if (item.IsAir) continue;
+            bool duplicate = stations.Take(i).Any(other => !other.IsAir && (other.type == item.type ||
+                (item.createTile >= 0 && other.createTile == item.createTile &&
+                 ResolveStation(other).SetEquals(ResolveStation(item)))));
+            if (duplicate) {
+                stations.RemoveAt(i--);
+                store(item);
+            } else if (item.stack > 1) {
+                var single = ItemLoader.TransferWithLimit(item, 1);
+                stations[i] = single;
+                store(item);
+            }
+        }
     }
 
     // Count a private tile ID as a distinct capability only when a recipe requires it.
@@ -215,6 +244,17 @@ public sealed class TerminalWorkArea : ModPlayer
             adjacent.CopyTo(Player.adjTile, 0);
             (Player.alchemyTable, Player.adjWater, Player.adjHoney, Player.adjLava, Player.adjShimmer) = environment;
         }
+    }
+
+    internal bool FeedShimmer(Item source)
+    {
+        if(!AutoShimmer || source.IsAir || source.favorited || !Player.GetModPlayer<TerminalMagnet>().ShimmerAvailable) return false;
+        var input=ShimmerInput[0];
+        if(input.IsAir)ShimmerInput[0]=ItemLoader.TransferWithLimit(source,source.stack);
+        else if(input.type!=source.type || !ItemLoader.TryStackItems(input,source,out int moved) || moved==0)return false;
+        Transform();
+        Recipe.FindRecipes(canDelayCheck:true);
+        return true;
     }
 
     internal bool Transform()

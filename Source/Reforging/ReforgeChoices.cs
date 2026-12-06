@@ -13,14 +13,17 @@ namespace AEBeyondDimensions;
 internal sealed class ReforgeChoices
 {
     internal static bool Enabled => Main.LocalPlayer.GetModPlayer<TerminalMagnet>().SelectPrefix;
+    internal static bool Available(bool history) => history ? Main.LocalPlayer.GetModPlayer<TerminalMagnet>().ReforgeAvailable : Enabled;
+    internal static List<Option> HistoryOptions(Item item) => Options(item,ReforgeHistory.Recorded(item));
     private Item? original;
+    private bool history;
     internal sealed record Option(int Id,string Name,int Quote,ReforgeStats Stats);
     private List<Option> entries = new();
     private int first, lastFirst;
     private float? drag;
     private static int Height(string text) => Math.Clamp(8+20*(1+text.Count(c=>c=='\n')),28,244);
-    private static string Label(Option option,bool accessory) =>
-        option.Name+(accessory && option.Stats.Description.Length>0 ? "  "+option.Stats.Description : "");
+    private static string Label(Option option,bool showEffects) =>
+        option.Name+(showEffects && option.Stats.Description.Length>0 ? "  "+option.Stats.Description : "");
     internal bool Open => original != null;
     internal void Close() => original = null;
 
@@ -76,16 +79,17 @@ internal sealed class ReforgeChoices
             .OrderByDescending(o=>o.Quote).ThenBy(o=>o.Name,StringComparer.CurrentCulture).ThenBy(o=>o.Id).ToList();
     }
 
-    internal void Show(Item item)
+    internal void Show(Item item,bool recordedOnly=false)
     {
-        entries=Options(item,Enumerable.Range(1,PrefixLoader.PrefixCount-1));
+        history=recordedOnly;
+        entries=history?HistoryOptions(item):Options(item,Enumerable.Range(1,PrefixLoader.PrefixCount-1));
         original=item;
         first=0;
         drag=null;
         lastFirst=entries.Count;
         int used=0;
         while(lastFirst>0) {
-            int height=Height(Label(entries[lastFirst-1],item.accessory))+2;
+            int height=Height(Label(entries[lastFirst-1],history || item.accessory))+2;
             if(used+height>280)break;
             used+=height;
             lastFirst--;
@@ -95,7 +99,7 @@ internal sealed class ReforgeChoices
     internal void Draw(SpriteBatch batch,Rectangle viewport)
     {
         var forge=Main.LocalPlayer.GetModPlayer<TerminalReforgePlayer>();
-        if (!Enabled || original!=forge.ReforgeItem) { Close(); return; }
+        if (!Available(history) || original!=forge.ReforgeItem) { Close(); return; }
         float scale=Math.Min(1f,Math.Min(viewport.Width/520f,viewport.Height/350f));
         var origin=viewport.Center.ToVector2()-new Vector2(250,165)*scale;
         Rectangle Box(int x,int y,int w,int h)=>new((int)(origin.X+x*scale),(int)(origin.Y+y*scale),(int)(w*scale),(int)(h*scale));
@@ -110,7 +114,8 @@ internal sealed class ReforgeChoices
         TerminalSkin.Slot(batch,icon.Location.ToVector2(),icon.Width);
         Terraria.UI.ItemSlot.DrawItemIcon(original!,Terraria.UI.ItemSlot.Context.ChestItem,batch,
             icon.Center.ToVector2(),icon.Width/36f,32,Color.White);
-        Text(TerminalText.Get("自选重铸　　本次费用 ")+Main.ValueToCoins(forge.Price),Box(42,5,358,32));
+        Text(history?TerminalText.Get("此物品的历史词缀"):TerminalText.Get("自选重铸　　本次费用 ")+Main.ValueToCoins(forge.Price),Box(42,5,358,32));
+        if(history && entries.Count==0)Text(TerminalText.Get("尚无重铸记录"),Box(10,43,464,28));
         var back=Box(458,4,34,34);
         bool backHover=back.Contains(Main.MouseScreen.ToPoint()) && !PlayerInput.IgnoreMouseInterface;
         batch.Draw(ModContent.Request<Texture2D>("AEBeyondDimensions/Assets/SearchSettings/"+(backHover?"BackHover":"Back")).Value,back,Color.White);
@@ -135,20 +140,20 @@ internal sealed class ReforgeChoices
         int y=43;
         for(int i=first;i<entries.Count;i++) {
             var option=entries[i];
-            string label=Label(option,original!.accessory);
+            string label=Label(option,history || original!.accessory);
             int height=Height(label);
             if(y+height>323)break;
             var row=Box(10,y,lastFirst>0?464:480,height);
             bool hover=row.Contains(Main.MouseScreen.ToPoint()) && !PlayerInput.IgnoreMouseInterface;
-            bool enabled=option.Id!=original.prefix && Main.LocalPlayer.CanAfford(forge.Price);
+            bool enabled=option.Id!=original.prefix && (history || Main.LocalPlayer.CanAfford(forge.Price));
             var face=option.Id==original.prefix ? new Color(184,204,224) :
                 enabled && hover ? new Color(222,232,247) : new Color(196,199,212);
             TerminalSkin.Inset(batch,row,face);
-            Text(label,Box(10,y,320,height));
-            Text(Main.ValueToCoins(option.Quote),Box(332,y,lastFirst>0?142:158,height),.74f,new Color(76,62,42));
+            Text(label,Box(10,y,history ? (lastFirst > 0 ? 464 : 480) : 320,height));
+            if(!history)Text(Main.ValueToCoins(option.Quote),Box(332,y,lastFirst>0?142:158,height),.74f,new Color(76,62,42));
             if (hover && enabled && Main.mouseLeft && Main.mouseLeftRelease) {
                 Main.mouseLeftRelease=false;
-                if(forge.TryChoose(original,option.Id)) { Close(); return; }
+                if(forge.TryChoose(original,option.Id,history)) { Close(); return; }
             }
             y+=height+2;
         }

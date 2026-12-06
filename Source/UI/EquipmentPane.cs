@@ -31,7 +31,15 @@ internal sealed class EquipmentPane : UIElement
     private enum WorkPage { Stations, Shimmer, Bench, Reforge }
     private static readonly string[] TabNames = { TerminalText.Get("工作方块栏"), TerminalText.Get("微光栏"), TerminalText.Get("工作台"), TerminalText.Get("重铸") };
     private static readonly string[] TabAssets = { "Stations", "Shimmer", "Bench", "Reforge" };
-    private WorkPage selectedPage;
+    private WorkPage currentPage;
+    private WorkPage selectedPage {
+        get => currentPage;
+        set {
+            if (currentPage == WorkPage.Reforge && value != currentPage)
+                Main.LocalPlayer.GetModPlayer<TerminalReforgePlayer>().ReturnInput();
+            currentPage = value;
+        }
+    }
     private int stationRow, productPage;
     private bool ordersOpen;
     private readonly TerminalOrderPane orderPane = new();
@@ -76,12 +84,13 @@ internal sealed class EquipmentPane : UIElement
     public void EndOrderTextInput() => orderPane.EndTextInput();
     public void OpenOrders()
     {
+        if (ReforgeOpen) Main.LocalPlayer.GetModPlayer<TerminalReforgePlayer>().ReturnInput();
         ordersOpen=true;
         orderPane.Reset();
     }
 
     public bool OrdersOpen => ordersOpen;
-    public void UpdateOrderDialog() => orderPane.Update();
+    public void UpdateOrderDialog() => ordersOpen = orderPane.Update();
     public void DrawOrderDialog(SpriteBatch batch, Rectangle viewport) => ordersOpen = orderPane.Draw(batch, viewport);
 
     public bool TryShiftStation(Item item, int backpackIndex = -1)
@@ -105,7 +114,26 @@ internal sealed class EquipmentPane : UIElement
         return true;
     }
 
+    internal bool ReforgeOpen => selectedPage == WorkPage.Reforge && !ordersOpen;
     public bool WantsTransfer => selectedPage == WorkPage.Reforge && !ordersOpen && ItemSlot.ShiftInUse && Main.mouseLeft && Main.mouseLeftRelease;
+    internal bool ShimmerPriority => selectedPage==WorkPage.Shimmer && !ordersOpen &&
+        Main.LocalPlayer.GetModPlayer<TerminalWorkArea>().AutoShimmer;
+
+    internal bool TryEquipAccessory(Item item)
+    {
+        if(ordersOpen || !item.accessory || item.IsAir || !Main.mouseItem.IsAir) return false;
+        var player=Main.LocalPlayer;
+        foreach(var slot in EquipmentSlots.Read(player).Where(s=>s.Functional?.IsAir==true).OrderByDescending(IsRestricted)){
+            if(!slot.TryGetBinding(false,out var slots,out int context,out int index) ||
+                !slot.CanAccept(false,item) || context<0 && !LoaderManager.Get<AccessorySlotLoader>().CanAcceptItem(index,item,context)) continue;
+            slots[index]=ItemLoader.TransferWithLimit(item,1);
+            Terraria.GameContent.Achievements.AchievementsHelper.HandleOnEquip(player,slots[index],context);
+            Recipe.FindRecipes(canDelayCheck:true);
+            SoundEngine.PlaySound(SoundID.Grab);
+            return true;
+        }
+        return false;
+    }
 
     internal void ShowTransferCursor(Item item)
     {
@@ -287,7 +315,10 @@ internal sealed class EquipmentPane : UIElement
         }
     }
 
-    private static void DrawBench(SpriteBatch batch,Rectangle area)
+    private int heldRecipe=-1;
+    private ulong lastBenchHover;
+
+    private void DrawBench(SpriteBatch batch,Rectangle area)
     {
         var bench=Main.LocalPlayer.GetModPlayer<TerminalBench>();
         var recipe=bench.ViewRecipe;
@@ -332,8 +363,20 @@ internal sealed class EquipmentPane : UIElement
         if(IsHovered(outputPos,step)){
             TerminalTooltip.ShowItem(output, context: bench.ViewFilled?TerminalText.Get("点击取出并自动补料"):status?.Any(s => s.Missing > 0) == true ?
                 TerminalText.Get("蓝底：物品可制作\n红底：物品缺失") : TerminalText.Get("等待材料或工作站"));
-            if(Main.mouseLeft && Main.mouseLeftRelease){Main.mouseLeftRelease=false;bench.Take();}
+            Main.LocalPlayer.mouseInterface=true;
+            ulong tick=Main.GameUpdateCount;
+            if(!Main.mouseLeft || lastBenchHover+1<tick)heldRecipe=-1;
+            lastBenchHover=tick;
+            if(Main.mouseLeft && Main.mouseLeftRelease){
+                Main.mouseLeftRelease=false;
+                heldRecipe=bench.Take()?recipe.RecipeIndex:-1;
+                if(heldRecipe>=0)ItemSlot.RefreshStackSplitCooldown();
+            }
+            else if(Main.mouseLeft && heldRecipe==recipe.RecipeIndex && output.maxStack>1 && Main.stackSplit<=1){
+                if(bench.Take())ItemSlot.RefreshStackSplitCooldown();
+            }
         }
+        else heldRecipe=-1;
         if(pages>1 && IconButton(batch,outputPos+new Vector2(0,step+4),TextureAssets.ScrollRightButton.Value,null,TerminalText.Get("下一页材料")))bench.Page=(bench.Page+1)%pages;
 
     }
@@ -391,7 +434,7 @@ internal sealed class EquipmentPane : UIElement
                 {
                     Main.mouseItem=item;
                     work.Stations.RemoveAt(index);
-                    TerminalCursor.RememberList(work.Stations,index);
+                    TerminalCursor.RememberStation(work,index);
                 }
                 Recipe.FindRecipes();
             }
@@ -407,14 +450,27 @@ internal sealed class EquipmentPane : UIElement
         int resultsX=step+gap;
         int actionsX=4*step+2*gap;
         Main.inventoryScale=(step-2)/52f;
+        var prior=work.ShimmerInput[0];
+        int priorCount=prior.stack;
         if (WorkCell(batch,origin,work.ShimmerInput[0],allowStack:true))
         {
             var input = work.ShimmerInput[0];
             (Main.mouseItem,work.ShimmerInput[0])=(input,Main.mouseItem);
             if (!input.IsAir) TerminalCursor.RememberSlot(work.ShimmerInput,0);
         }
-        if (IconButton(batch,origin+new Vector2(0,step+2),TabIcon(WorkPage.Shimmer),null,TerminalText.Get("微光转化"),!work.ShimmerInput[0].IsAir,size:step-2))
-            work.Transform();
+        if(work.AutoShimmer && !work.ShimmerInput[0].IsAir && (prior!=work.ShimmerInput[0] || prior.stack>priorCount))work.Transform();
+        var button=origin+new Vector2(0,step+2);
+        bool alt=Main.keyState.IsKeyDown(Microsoft.Xna.Framework.Input.Keys.LeftAlt) || Main.keyState.IsKeyDown(Microsoft.Xna.Framework.Input.Keys.RightAlt);
+        if(IconButton(batch,button,TabIcon(WorkPage.Shimmer),null,TerminalText.Get("微光转化"),alt || !work.ShimmerInput[0].IsAir,
+            TerminalText.Get(work.AutoShimmer?"放入即转化：开启（Alt＋左键切换）":"放入即转化：关闭（Alt＋左键切换）"),size:step-2)){
+            if(alt)work.AutoShimmer=!work.AutoShimmer;
+            else work.Transform();
+        }
+        if(work.AutoShimmer){
+            int badge=Math.Max(8,(step-2)/3);
+            var gear=ModContent.Request<Texture2D>("AEBeyondDimensions/Assets/SearchSettings/Settings").Value;
+            batch.Draw(gear,new Rectangle((int)button.X+step-2-badge,(int)button.Y+step-2-badge,badge,badge),Color.White);
+        }
         int pages=Math.Max(1,(work.Products.Count+8)/9);
         productPage=Math.Clamp(productPage,0,pages-1);
         for (int i=0;i<9;i++)
@@ -509,8 +565,8 @@ internal sealed class EquipmentPane : UIElement
             float scale = Math.Min(.76f,width/Math.Max(1,TerminalFont.Measure(text).X));
             TerminalFont.Draw(batch,text,At(7,71),TerminalSkin.Ink,scale);
         }
-        if (ReforgeChoices.Enabled && IconButton(batch,At(81,16),ModContent.Request<Texture2D>("AEBeyondDimensions/Assets/Tabs/PrefixPicker").Value,
-            null,TerminalText.Get("自选重铸"),!current.IsAir,size:buttonSize)) Choices.Show(current);
+        if (ReforgeChoices.Available(true) && IconButton(batch,At(81,16),ModContent.Request<Texture2D>("AEBeyondDimensions/Assets/Tabs/PrefixPicker").Value,
+            null,TerminalText.Get("选择此物品的历史词缀"),!current.IsAir,size:buttonSize)) Choices.Show(current,true);
         bool choose = ReforgeChoices.Enabled && !ItemSlot.ShiftInUse;
         if (choose) detail += "\n" + TerminalText.Get("Shift＋点击锤子随机重铸");
         if (IconButton(batch, hammer, hammerArt,

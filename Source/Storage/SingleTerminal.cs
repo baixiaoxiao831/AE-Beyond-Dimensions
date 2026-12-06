@@ -19,6 +19,33 @@ internal static class SingleTerminal
         if(last.TryGetValue(player.GetModPlayer<TeamIdentity>().Key,out var a) &&
            ControllerBinding.TryTile(a.X,a.Y,out var tile) && a==tile)Select(player,a);
     }
+    // A controller item carries only the bank identity. Contents stay in this world.
+    internal static void Relocate(Player player,Point16 destination,Guid linked){
+        if(Main.netMode!=NetmodeID.SinglePlayer)return;
+        Capture();
+        string target=ControllerBinding.Neutral(destination);
+        var banks=TeamWorld.Banks;
+        if(banks.TryGetValue(target,out var existing) &&
+           (existing.Stock.Count>0 || existing.Stations.Count>0 || existing.Orders.Count>0))return;
+        var candidates=new List<(Point16 Anchor,string Key,TeamBank Bank)>();
+        foreach(var (key,bank) in banks){
+            var parts=key.Split('/');
+            if(parts.Length!=3 || parts[0]!="controller" || !short.TryParse(parts[1],out var x) || !short.TryParse(parts[2],out var y))continue;
+            var anchor=new Point16(x,y);
+            if(anchor==destination || ControllerBinding.TryTile(x,y,out var live) && live==anchor)continue;
+            if(bank.Stock.Count!=0 || bank.Stations.Count!=0 || bank.Orders.Count!=0)candidates.Add((anchor,key,bank));
+        }
+        var choice=linked==Guid.Empty ? default : candidates.Find(c=>c.Bank.ControllerId==linked);
+        if(linked==Guid.Empty){
+            if(last.TryGetValue(player.GetModPlayer<TeamIdentity>().Key,out var prior))choice=candidates.Find(c=>c.Anchor==prior);
+            if(choice.Bank==null && candidates.Count==1)choice=candidates[0];
+        }
+        if(choice.Bank==null)return;
+        banks.Remove(choice.Key);
+        banks[target]=choice.Bank;
+        foreach(var owner in last.Where(p=>p.Value==choice.Anchor).Select(p=>p.Key).ToArray())last[owner]=destination;
+    }
+
     internal static void Select(Player player,Point16 a){
         var id=player.GetModPlayer<TeamIdentity>().Key;
         Color=ControllerBinding.ColorAt(a);

@@ -38,8 +38,8 @@ public sealed class ControllerBinding : ModTileEntity
         if(TeamWorld.Banks.Remove(Neutral(anchor),out var previous)){
             foreach(var item in previous.Stock)target.Store(item);
             foreach(var station in previous.Stations){
-                if(target.Stations.Exists(i=>i.type==station.type))target.Store(station);
-                else target.Stations.Add(station);
+                TerminalWorkArea.InstallStation(target.Stations,station,target.Store,out _);
+                if (!station.IsAir) target.Store(station);
             }
             target.Orders.AddRange(previous.Orders);
             target.Paused.UnionWith(previous.Paused);

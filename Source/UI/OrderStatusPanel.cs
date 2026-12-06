@@ -30,9 +30,13 @@ internal sealed class OrderStatusPanel
         var skin=Art(Hover(box)?"ButtonHighlighted":"Button");
         TerminalSkin.Button(batch,skin,box);
         batch.Draw(Art("TreeHammer"),new Rectangle(box.X+3,box.Y+2,box.Width-7,box.Height-7),Color.White);
-        string count=Orders.PendingCount.ToString();
-        float fit=Math.Min(.65f,(box.Width-4)/Math.Max(1f,TerminalFont.Measure(count).X));
-        TerminalFont.Draw(batch,count,new Vector2(box.Right-2,box.Bottom-2),Color.White,fit,1,1);
+        int pending = Orders.PendingCount;
+        string count = pending.ToString();
+        if (pending > 0)
+        {
+            float fit=Math.Min(.65f,(box.Width-4)/Math.Max(1f,TerminalFont.Measure(count).X));
+            TerminalFont.Draw(batch,count,new Vector2(box.Right-2,box.Bottom-2),Color.White,fit,1,1);
+        }
         if(Hover(box)) {Main.LocalPlayer.mouseInterface=true;TerminalTooltip.Show(TerminalText.Get("合成状态"),count);}
         return Click(box);
     }

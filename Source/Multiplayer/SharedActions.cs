@@ -9,7 +9,7 @@ using Terraria.ModLoader.IO;
 
 namespace AEBeyondDimensions;
 
-internal enum SharedAction : byte { DepositAll, QuickStack, Restock, LootAll, FillBench, RefundBench, EmptyBench, CraftBench, Reforge }
+internal enum SharedAction : byte { DepositAll, QuickStack, Restock, LootAll, FillBench, RefundBench, EmptyBench, CraftBench, Reforge, SelectCatalogRecipe }
 
 internal static class SharedActions
 {
@@ -81,14 +81,15 @@ internal static class SharedActions
                 case SharedAction.QuickStack:storage.DepositBackpack(true);break;
                 case SharedAction.Restock:storage.Restock();break;
                 case SharedAction.LootAll:storage.LootAll();break;
+                case SharedAction.SelectCatalogRecipe:accepted=bench.SelectCatalogRecipe(index);break;
                 case SharedAction.FillBench:accepted=bench.Prepare(index,true);break;
                 case SharedAction.RefundBench:bench.Refund();break;
                 case SharedAction.EmptyBench:bench.TransferToInventory();break;
-                case SharedAction.CraftBench:if(bench.Selected?.RecipeIndex==index)bench.Take();break;
+                case SharedAction.CraftBench:accepted=bench.Selected?.RecipeIndex==index && bench.Take(token);break;
                 default:accepted=false;break;
             }
         });
-        if(action is SharedAction.FillBench or SharedAction.RefundBench or SharedAction.EmptyBench or SharedAction.CraftBench){
+        if(action is SharedAction.SelectCatalogRecipe or SharedAction.FillBench or SharedAction.RefundBench or SharedAction.EmptyBench or SharedAction.CraftBench){
             if(bench.Selected!=null || bench.HasMaterials)reservations[player.whoAmI]=new(player,bank,key);
             else reservations.Remove(player.whoAmI);
             bench.SendBench(player.whoAmI,token);

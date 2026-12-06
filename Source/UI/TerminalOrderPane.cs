@@ -91,19 +91,27 @@ internal sealed class TerminalOrderPane
     private bool[] visible=Array.Empty<bool>();
     private bool dragging;
     private bool replaceQuantity;
+    private bool enterHeld;
     private int dragOffset;
     private int scrollRow;
     private Point origin;
     private float scale;
     public bool Editing { get; private set; }
     private static TerminalOrders Orders => Main.LocalPlayer.GetModPlayer<TerminalOrders>();
-    private static Texture2D Art(string name) => ModContent.GetInstance<ProbeMod>().Assets
-        .Request<Texture2D>("Assets/Orders/" + name, AssetRequestMode.ImmediateLoad).Value;
+    private readonly System.Collections.Generic.Dictionary<string,Asset<Texture2D>> artwork = new();
+    private Texture2D Art(string name)
+    {
+        if (!artwork.TryGetValue(name, out var asset))
+            artwork[name] = asset = ModContent.GetInstance<ProbeMod>().Assets.Request<Texture2D>(
+                "Assets/Orders/" + name, AssetRequestMode.ImmediateLoad);
+        return asset.Value;
+    }
 
     public void Reset()
     {
         routeChoices=null;
         reviewing = dragging = false;
+        enterHeld = Main.keyState.IsKeyDown(Keys.Enter);
         tree=panning=treeSettings=false;
         Editing = replaceQuantity = Orders.SelectedProvider != null;
         if (Editing) Main.clrInput();
@@ -114,32 +122,41 @@ internal sealed class TerminalOrderPane
 
     public void EndTextInput() => Editing = false;
 
-    public void Update()
+    public bool Update()
     {
         Main.LocalPlayer.mouseInterface = true;
         PlayerInput.LockVanillaMouseScroll("TerminalOrder");
-        if (!Editing) return;
-        PlayerInput.WritingText = true;
-        Main.instance.HandleIME();
-        string updated = Main.GetInputText(replaceQuantity ? "" : text);
-        if (updated.Length <= 10 && updated.All(char.IsAsciiDigit) &&
-            (!replaceQuantity || updated.Length > 0 || Main.keyState.IsKeyDown(Keys.Back) || Main.keyState.IsKeyDown(Keys.Delete)))
+        bool down = Main.keyState.IsKeyDown(Keys.Enter);
+        bool advance = down && !enterHeld;
+        enterHeld = down;
+        if (!Main.hasFocus || tree || Main.drawingPlayerChat) return true;
+        if (Editing)
         {
-            text = updated;
-            replaceQuantity = false;
-        }
-        if (Main.inputTextEnter)
-        {
-            if (Orders.SelectedProvider != null && Quantity(out int quantity))
+            PlayerInput.WritingText = true;
+            Main.instance.HandleIME();
+            string updated = Main.GetInputText(replaceQuantity ? "" : text);
+            if (updated.Length <= 10 && updated.All(char.IsAsciiDigit) &&
+                (!replaceQuantity || updated.Length > 0 || Main.keyState.IsKeyDown(Keys.Back) || Main.keyState.IsKeyDown(Keys.Delete)))
             {
-                TerminalSounds.PlayClick();
-                Next(quantity);
+                text = updated;
+                replaceQuantity = false;
             }
-            Editing = false;
+            if (Main.inputTextEscape) { Editing = false; return true; }
         }
-        if (Main.inputTextEscape) Editing = false;
+        if (!advance) return true;
+        if (reviewing)
+        {
+            if (!Orders.Ready) return true;
+            TerminalSounds.PlayClick();
+            return !Orders.Submit();
+        }
+        if (Orders.SelectedProvider != null && Quantity(out int quantity))
+        {
+            TerminalSounds.PlayClick();
+            Next(quantity);
+        }
+        return true;
     }
-
     public bool Draw(SpriteBatch batch, Rectangle viewport)
     {
         int width = tree ? 350 : reviewing ? 238 : 176, height = tree ? 230 : reviewing ? 218 : 107;
@@ -225,7 +242,17 @@ internal sealed class TerminalOrderPane
           var ids=treeRows[depth];int y=PointAt(ids[0]).Y,half=(int)(15*scale*treeZoom);
           if(y-half>board.Bottom)break;
           if(y+half<board.Top)continue;
-          foreach(int i in ids){
+          // Ordered subtrees have disjoint horizontal spans. Include branches whose
+          // center is off-screen but whose horizontal connector crosses the viewport.
+          int first=0,end=ids.Length;
+          while(first<end){
+            int mid=(first+end)/2, id=ids[mid];var kids=children[id];
+            int right=kids.Count==0?id:kids[^1];
+            if(PointAt(right).X<board.Left)first=mid+1;else end=mid;
+          }
+          for(int k=first;k<ids.Length;k++){
+            int i=ids[k];var branch=children[i];
+            if(PointAt(branch.Count==0?i:branch[0]).X>board.Right)break;
             var at=PointAt(i);var kids=children[i];
             if(kids.Count>0){
                 int x1=PointAt(kids[0]).X,x2=PointAt(kids[^1]).X;
@@ -362,7 +389,11 @@ internal sealed class TerminalOrderPane
     {
         var orders = Orders;
         string bytes = orders.QuoteBytes is long value ? $"{value:N0} B" : "—";
-        Caption(batch, TerminalText.Get("字节：") + bytes, Rect(8, 6, 183, 15), 9, Ink);
+        Caption(batch, TerminalText.Get("字节：") + bytes, Rect(8, 6, 90, 15), 9, Ink);
+        if(DrawButton(batch,100,2,43,TerminalText.Get("终端"),TerminalText.Get("合成产物存入终端"),Prefs.DeliverToBag))
+            Prefs.DeliverToBag=false;
+        if(DrawButton(batch,145,2,43,TerminalText.Get("背包"),TerminalText.Get("合成产物放入背包，放不下时存入终端"),!Prefs.DeliverToBag))
+            Prefs.DeliverToBag=true;
         var entries = orders.Materials;
         // The preview is independent of ingredient stock and only describes the selected output.
         int count = entries.Length + 1;

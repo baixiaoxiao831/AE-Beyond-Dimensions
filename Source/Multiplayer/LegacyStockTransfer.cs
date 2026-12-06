@@ -70,7 +70,9 @@ public sealed class LegacyStockTransfer : ModPlayer
         // Build the entire list before mutating the bank, including modded item data.
         var copies=rows.Select(ItemIO.Load).ToList();
         if(copies.Exists(i=>i.IsAir))throw new InvalidDataException("Empty item in legacy terminal inventory.");
-        bank.Stock.AddRange(copies);receipts.Add(receipt);
+        bank.Stock.AddRange(copies);
+        foreach(var item in copies)bank.NoteDeposit(item.type);
+        receipts.Add(receipt);
     }
     internal bool MergeSingle(string key,TeamBank bank){
         if(!Prepare(Main.ActiveWorldFileData.UniqueId,key))return false;

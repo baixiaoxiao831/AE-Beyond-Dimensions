@@ -1,0 +1,39 @@
+AE: Beyond Dimensions 为泰拉瑞亚加入了 ME 终端，将物品存储、合成和订单管理集中在同一个界面。搭配 Just Enough Items: Terraria Edition，可以直接从配方界面下单、收藏缺失材料。首次右键 ME 控制器解锁终端后，即可按快捷键远程打开，默认在同一维度内不受距离限制。
+
+模组内附有一份简明指南。第一次使用时，点开终端左侧的指南按钮，就能了解各个面板和升级卡的用法。
+
+ 存储与搜索
+
+背包和终端库存并排显示，存取方式和原版背包相近。存入的物品按种类归类，支持拼音搜索，也可以用标签筛选。例如，输入 #acc 就能找出库存中的饰品。
+
+ 制作站与合成订单
+
+将工作台、熔炉、铁砧等制作站放进终端，就能使用对应的配方。材料齐全时可以直接合成，暂时缺料时也可以先提交订单。打开合成树，就能从成品一路查看需要制作的中间物品和缺少的材料。把材料补进终端后，订单会自动完成。
+
+ 升级卡与多人共享
+
+安装对应的升级卡后，可以直接在终端内进行微光转换和装备重铸。
+
+多人游戏中，终端按队伍颜色区分。同队玩家共享库存和订单。一人提交订单，其他队员也能把收集到的材料存进终端，一起完成制作。
+
+English
+
+AE: Beyond Dimensions brings storage, crafting, and orders together in one ME Terminal. With Just Enough Items: Terraria Edition, you can place an order from the recipe screen and bookmark missing ingredients. Right-click an ME Controller to unlock the terminal, then use its hotkey to open it from anywhere in the same dimension by default.
+
+The terminal includes a short guide. Open it from the left sidebar for an overview of the panels and upgrade cards.
+
+Storage and search
+
+Your inventory appears alongside terminal storage, with controls familiar from Terraria’s inventory. Stored items are grouped by type. Search by name or pinyin, or enter a tag such as #acc to show accessories.
+
+Crafting stations and orders
+
+Place crafting stations such as a Work Bench, Furnace, or Iron Anvil in the terminal to unlock their recipes. Craft immediately when you have the materials, or queue an order if something is missing. The crafting tree shows which intermediate items you need to make and which ingredients you still need to gather. Once you deposit the missing materials, the terminal completes the order automatically.
+
+Upgrade cards and team storage
+
+Install the corresponding upgrade cards to shimmer items or reforge equipment directly in the terminal.
+
+In multiplayer, terminals are bound to team colors. Teammates share storage and orders, so one player can place an order and another can deposit the ingredients to finish it.
+
+GitHub: https://github.com/baixiaoxiao831/AE-Beyond-Dimensions

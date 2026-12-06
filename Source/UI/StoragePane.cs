@@ -15,7 +15,7 @@ using Terraria.UI;
 
 namespace AEBeyondDimensions;
 
-internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, Action openMagnetSettings, Action openControl, Func<Rectangle> getFrame) : UIElement
+internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, Action openMagnetSettings, Action openControl, Func<Rectangle> getFrame, Action<string> editSearch) : UIElement
 {
     private const int Columns = 9;
     internal const int Step = 46;
@@ -27,6 +27,26 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
     private long lastReceipt;
     private IReadOnlyList<(int Type, long Count)>? lastPending;
     private string search = "";
+    private bool craftView;
+    private readonly InstantCraft.CraftableCatalog craftCatalog=new();
+    private readonly TerminalItemSearch craftSearch=new();
+    private (Item[] Stock, string Search, string Culture, TerminalStorage.SortOrder Order, bool Descending, bool Pin, bool Batch) groupKey;
+    private List<TerminalStorage.Cell> cachedGroups;
+    private ulong groupTick;
+
+    private List<TerminalStorage.Cell> Groups(TerminalStorage storage,string query)
+    {
+        if(!TeamClient.Open) return storage.GetCells(null,query);
+        var key=(TeamClient.Stock,query,Terraria.Localization.Language.ActiveCulture.Name,storage.Order,
+            storage.Descending,Main.LocalPlayer.GetModPlayer<TerminalSearchSettings>().PinCraft,TeamClient.BatchVisible);
+        // Each committed stock change publishes a new array. Also refresh periodically for modded prices and names.
+        if(cachedGroups==null || key!=groupKey || Main.GameUpdateCount-groupTick>=60){
+            cachedGroups=storage.GetCells(null,query);
+            groupKey=key;
+            groupTick=Main.GameUpdateCount;
+        }
+        return cachedGroups;
+    }
 
     public void SetSearch(string text)
     {
@@ -46,7 +66,7 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
         var bounds=GetDimensions();
         var origin=bounds.Position();
         var pending = Main.LocalPlayer.GetModPlayer<TerminalOrders>().PendingStockPreview;
-        if (storage.ReceiptStamp != lastReceipt || !ReferenceEquals(lastPending, pending)) {
+        if (storage.ReceiptStamp != lastReceipt || (lastPending == null || (!ReferenceEquals(lastPending, pending) && !lastPending.SequenceEqual(pending)))) {
             ReceiptIcon.Clear();
             lastReceipt=storage.ReceiptStamp;
             lastPending=pending;
@@ -76,7 +96,7 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
         bool unlocked = magnet.Available;
         bool control=magnet.ControlAvailable;
         var sidebar = ModContent.Request<Texture2D>("AEBeyondDimensions/Assets/Magnet/BarFive").Value;
-        int barHeight=sidebar.Height+22*((unlocked?1:0)+(control?1:0));
+        int barHeight=sidebar.Height+22*(1+(unlocked?1:0)+(control?1:0));
         const int cap=4;
         batch.Draw(sidebar,WebBox(-21,0,21,cap),new Rectangle(0,0,21,cap),Color.White);
         batch.Draw(sidebar,WebBox(-21,cap,21,barHeight-2*cap),new Rectangle(0,cap,21,1),Color.White);
@@ -96,23 +116,44 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
                 _ => TerminalStorage.SortOrder.Recent
             };
         });
+        var bridge=ModContent.GetInstance<TerminalSystem>();
+        bool jei=Main.LocalPlayer.GetModPlayer<TerminalSearchSettings>().JeiActive;
+        string query=jei ? bridge.ReadJei?.Invoke()??"" : search;
+        bool tagged=TerminalFilters.ReadCraftable(query,out string remainder);
+        bool crafting=craftView || tagged;
+        SidebarButton(crafting?"Sort/Craftable":"Sort/Stored",TerminalText.Get(crafting?"可合成":"已存储"),
+            TerminalText.Get(crafting?"切换至已存储":"切换至可合成"),2,()=>{
+                craftView=!crafting;
+                if(tagged){
+                    if(jei)bridge.WriteJei?.Invoke(remainder);
+                    else editSearch(remainder);
+                }
+                ResetView();
+            });
         SidebarButton(storage.Descending ? "Sort/Descending" : "Sort/Ascending",TerminalText.Get("排序方向"),storage.Descending ? TerminalText.Get("降序") : TerminalText.Get("升序"),
-            2,storage.ToggleDirection);
-        SidebarButton("SearchSettings/Settings",TerminalText.Get("终端设置"),"",3,openSettings);
+            3,storage.ToggleDirection);
+        SidebarButton("SearchSettings/Settings",TerminalText.Get("终端设置"),"",4,openSettings);
         string lengthLabel=storage.Length switch {
             TerminalStorage.TerminalLength.Short => TerminalText.Get("短"), TerminalStorage.TerminalLength.Long => TerminalText.Get("长"), _ => TerminalText.Get("最长")
         };
-        SidebarButton("Length/"+storage.Length,TerminalText.Get("终端长度"),lengthLabel,4,storage.CycleLength);
+        SidebarButton("Length/"+storage.Length,TerminalText.Get("终端长度"),lengthLabel,5,storage.CycleLength);
         if (unlocked)
-            SidebarButton("Magnet/Button",TerminalText.Get("磁卡设置"),"",5,openMagnetSettings);
+            SidebarButton("Magnet/Button",TerminalText.Get("磁卡设置"),"",6,openMagnetSettings);
         if (control)
-            SidebarButton("Magnet/MasterControlButton",TerminalText.Get("总控面板"),"",unlocked?6:5,openControl,false);
+            SidebarButton("Magnet/MasterControlButton",TerminalText.Get("总控面板"),"",unlocked?7:6,openControl,false);
 
-        bool jei=Main.LocalPlayer.GetModPlayer<TerminalSearchSettings>().JeiActive;
-        var groups=storage.GetCells(null,jei?"":search);
-        if (jei && ModContent.GetInstance<TerminalSystem>().JeiMatches is { } matches)
-            groups.RemoveAll(cell=>!matches(cell.Type));
+        IReadOnlyList<int> products=Array.Empty<int>();
+        bool terminalFilter=TerminalFilters.Selected(remainder)>0;
         var layout=new List<TerminalStorage.Cell?>();
+        int pendingStart=0;
+        if(crafting){
+            products=craftCatalog.Read(Main.LocalPlayer);
+            if(remainder.Length>0)products=products.Where(type=>jei && !tagged && !terminalFilter && bridge.JeiMatches!=null
+                ? bridge.JeiMatches(type) : craftSearch.Matches(ContentSamples.ItemsByType[type],remainder)).ToList();
+        }else{
+        var groups=Groups(storage,jei && !terminalFilter?"":query);
+        if (jei && !terminalFilter && query.Length>0 && bridge.JeiMatches is { } matches)
+            groups=groups.Where(cell=>matches(cell.Type)).ToList();
         if (!groups.Any(c=>c.Type==detailType && c.Delivered==detailBatch && c.Variants))
             detailType=null;
         void AddGroup(TerminalStorage.Cell cell) {
@@ -120,15 +161,17 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
             if (cell.Type==detailType && cell.Delivered==detailBatch)
                 layout.AddRange(storage.GetCells(cell.Type,"",cell.Delivered));
         }
-        for (int i=0;i<pending.Count;i++) layout.Add(null);
         if (Main.LocalPlayer.GetModPlayer<TerminalSearchSettings>().PinCraft)
         foreach (int type in storage.LatestTypes) {
             var received=groups.Find(cell=>cell.Type==type && cell.Delivered);
-            if (received!=null) { AddGroup(received); groups.Remove(received); }
+            if (received!=null) AddGroup(received);
         }
+        pendingStart=layout.Count;
+        for (int i=0;i<pending.Count;i++) layout.Add(null);
         while (layout.Count % Columns != 0) layout.Add(null);
-        foreach (var cell in groups) AddGroup(cell);
-        int maxRow=Math.Max(0,(layout.Count + Columns-1) / Columns - rows);
+        foreach (var cell in groups) if(!cell.Delivered) AddGroup(cell);
+        }
+        int maxRow=Math.Max(0,((crafting?products.Count:layout.Count) + Columns-1) / Columns - rows);
         if (ContainsPoint(Main.MouseScreen) && PlayerInput.ScrollWheelDeltaForUI!=0) {
             scrollRow-=Math.Sign(PlayerInput.ScrollWheelDeltaForUI);
         }
@@ -157,7 +200,7 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
             Main.mouseItem=new Item();
             TerminalCursor.Clear();
             Terraria.Audio.SoundEngine.PlaySound(SoundID.Grab);
-            Recipe.FindRecipes();
+            Recipe.FindRecipes(canDelayCheck:true);
         }
         float prior=Main.inventoryScale;
         Main.inventoryScale=.85f;
@@ -165,8 +208,32 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
             for(int r=0;r<rows;r++) for(int c=0;c<Columns;c++) {
                 int i=(r+scrollRow)*Columns+c;
                 var pos=origin+new Vector2(c*Step,r*Step);
-                if (i < pending.Count) {
-                    DrawPending(batch, pending[i], pos);
+                if(crafting){
+                    TerminalSkin.Slot(batch,pos,Step);
+                    if(i<products.Count){
+                        var item=ContentSamples.ItemsByType[products[i]];
+                        ItemSlot.DrawItemIcon(item,ItemSlot.Context.ChestItem,batch,pos+new Vector2(26f*Main.inventoryScale),Main.inventoryScale,32,Color.White);
+                        ReceiptIcon.Plus(batch,pos,Step,topLeft:false);
+                        if(EquipmentPane.IsHovered(pos,52f*Main.inventoryScale)){
+                            Main.LocalPlayer.mouseInterface=true;
+                            TerminalTooltip.ShowItem(item,context:TerminalText.Get("左键装填工作台，中键下单"));
+                            if(Main.mouseLeft && Main.mouseLeftRelease && Main.mouseItem.IsAir){
+                                Main.mouseLeftRelease=false;
+                                var bench=Main.LocalPlayer.GetModPlayer<TerminalBench>();
+                                var ready=InstantCraft.RecipesFor(item.type).FirstOrDefault(r=>bench.Prepare(r.RecipeIndex,false));
+                                if(bench.SelectCatalogRecipe(ready?.RecipeIndex??craftCatalog.BenchRecipe(item.type)))
+                                    ModContent.GetInstance<TerminalSystem>().ShowTeamBench();
+                            }
+                            else if(Main.mouseMiddle && Main.mouseMiddleRelease && Main.mouseItem.IsAir){
+                                Main.mouseMiddleRelease=false;
+                                InstantCraft.Open(Main.LocalPlayer,item.type);
+                            }
+                        }
+                    }
+                    continue;
+                }
+                if (i>=pendingStart && i-pendingStart<pending.Count) {
+                    DrawPending(batch, pending[i-pendingStart], pos);
                     continue;
                 }
                 var cell=i<layout.Count ? layout[i] : null;
@@ -192,12 +259,6 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
         return whole < 10 ? $"{whole}.{tenth}{units[unit]}" : $"{whole}{units[unit]}";
     }
 
-    private static void DrawFitted(SpriteBatch batch,string text,Vector2 position,float width)
-    {
-        float scale=Math.Min(.7f,width / Math.Max(1,TerminalFont.Measure(text).X));
-        TerminalFont.Draw(batch,text,position,Color.White,scale);
-    }
-
     private void DrawPending(SpriteBatch batch, (int Type, long Count) order, Vector2 pos)
     {
         TerminalSkin.Slot(batch,pos,Step);
@@ -205,7 +266,7 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
         var preview = ContentSamples.ItemsByType[order.Type];
         ReceiptIcon.DrawPending(batch, preview, pos + new Vector2(size / 2));
         ReceiptIcon.Plus(batch, pos, size, topLeft: true);
-        DrawFitted(batch, FormatStockCount(order.Count), pos + new Vector2(2, 23), size - 3);
+        TerminalFont.Count(batch, FormatStockCount(order.Count), pos + new Vector2(size, Step), size-3);
         if (!EquipmentPane.IsHovered(pos, size)) return;
         Main.LocalPlayer.mouseInterface = true;
         TerminalTooltip.ShowItem(preview);
@@ -224,7 +285,16 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
         if (hovered && index<0 && !TeamClient.Open) index=storage.EmptyCell();
         var item=index<0 ? null : storage.DisplaySlots[index];
         bool expanded=cell?.Variants==true && cell.Type==detailType && cell.Delivered==detailBatch;
-        if(TeamClient.Open && hovered && item!=null){
+        bool corner = Main.MouseScreen.X >= pos.X + size * 2 / 3 && Main.MouseScreen.Y >= pos.Y + size * 2 / 3;
+        bool toggleGroup = hovered && cell?.Variants == true && Main.mouseItem.IsAir && !ItemSlot.ShiftInUse && !ItemSlot.ControlInUse &&
+            ((corner && Main.mouseLeft && Main.mouseLeftRelease) || (Main.mouseRight && Main.mouseRightRelease && !consumedRight));
+        if (toggleGroup) {
+            Main.LocalPlayer.mouseInterface = true;
+            detailType = expanded ? null : cell.Type;
+            detailBatch = cell.Delivered;
+            if (Main.mouseLeft) Main.mouseLeftRelease = false;
+            if (Main.mouseRight) { consumedRight = true; Main.mouseRightRelease = false; }
+        } else if(TeamClient.Open && hovered && item!=null){
             Main.LocalPlayer.mouseInterface=true;TerminalTooltip.ShowItem(item);
             if(Main.mouseLeft && Main.mouseLeftRelease && Main.mouseItem.IsAir){
                 if(equipment.WantsTransfer && Main.LocalPlayer.GetModPlayer<TerminalReforgePlayer>().CanMove(item))
@@ -238,17 +308,11 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
             var inventory=storage.Slots;
             int before=item.IsAir ? 0 : item.stack;
             ItemSlot.OverrideHover(inventory,ItemSlot.Context.ChestItem,index);
-            bool corner=Main.MouseScreen.X>=pos.X+size*2/3 && Main.MouseScreen.Y>=pos.Y+size*2/3;
             if (click && TerminalCursor.HandleOccupiedCursor(item,allowStack:true)) {
                 storage.ReconcileDirectClick(index,before);
             } else if (ItemSlot.ControlInUse && Main.cursorOverride == CursorOverrideID.TrashCan) {
                 ItemSlot.LeftClick(inventory,ItemSlot.Context.ChestItem,index);
                 storage.ReconcileDirectClick(index,before);
-            } else if ((cell?.Variants==true) && ((click && corner) || (Main.mouseRight && Main.mouseRightRelease && !consumedRight))) {
-                detailType=expanded ? null : cell!.Type;
-                detailBatch=cell!.Delivered;
-                if (click) Main.mouseLeftRelease=false;
-                if (Main.mouseRight) { consumedRight=true; Main.mouseRightRelease=false; }
             } else if (equipment.TryShiftStation(item)) {
                     Main.mouseLeftRelease=false;
             } else if (equipment.WantsTransfer && Main.LocalPlayer.GetModPlayer<TerminalReforgePlayer>().CanMove(item)) {
@@ -280,7 +344,7 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
         if (favorite) TerminalSkin.FavoriteLock(batch,pos,Step);
         if (storage.IsBatch(index)) storage.MarkDeliveryDisplayed();
         if (cell.Count>1)
-            DrawFitted(batch,FormatStockCount(cell.Count),pos+new Vector2(2,23),cell.Variants ? size-14 : size-3);
+            TerminalFont.Count(batch,FormatStockCount(cell.Count),pos+new Vector2(cell.Variants ? size-11 : size, Step),cell.Variants ? size-14 : size-3);
         if (cell.Variants)
             ReceiptIcon.Plus(batch, pos, size, topLeft: false);
     }

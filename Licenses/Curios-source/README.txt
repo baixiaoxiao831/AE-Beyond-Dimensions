@@ -1,0 +1,1 @@
+EquipmentSwitch.png uses the 40 by 17 rectangle beginning at (123,0) in inventory_revamp.png from Curios API 5.14.1+1.20.1, by C4. The original texture is included here. Upstream: https://github.com/TheIllusiveC4/Curios . The JAR includes the LGPL v3-or-later notice and both license texts, reproduced in the parent folder.

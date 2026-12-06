@@ -3,6 +3,7 @@ using System.IO;
 using System.Linq;
 using System.Collections.Generic;
 using Terraria;
+using Terraria.DataStructures;
 using Terraria.ID;
 using Terraria.ModLoader;
 using Terraria.ModLoader.IO;
@@ -19,23 +20,49 @@ internal static class TeamSupply
     private static Item ammo=new();
     private static ulong retryAmmo;
     private static readonly Dictionary<int,ulong> pickups=new(),fallback=new();
+    private static Item containerPickup;
+    private static int stackBeforeContainer;
     internal static (string,int,int,int,int)[] GroupRows=Array.Empty<(string,int,int,int,int)>();
     internal static (int Type,int Need)[] Goals=Array.Empty<(int,int)>();
     internal static TerminalOrders.StatusEntry[] Status=Array.Empty<TerminalOrders.StatusEntry>();
     private static readonly List<TerminalOrders.StatusEntry> receiving=new();
-    private static readonly Dictionary<int,(int Team,int Mode)> magnets=new();
-    private static int lastMagnet=int.MinValue;
-    internal static void ForgetMagnet(int who)=>magnets.Remove(who);
-    internal static void SetMagnet(Player p,int team,int mode){
-        if(!TeamNetwork.TryBank(p,team,out _,out _) || !Enum.IsDefined(typeof(TerminalMagnet.PickupMode),mode)){magnets.Remove(p.whoAmI);return;}
-        magnets[p.whoAmI]=(team,mode);
+    private sealed record MagnetPreferences(int Team,TerminalMagnet.PickupMode Mode,TeamBank Bank,
+        byte Containers,HashSet<(int Type,int Prefix)> PartialStacks)
+    {
+        internal bool ContainerHasRoom(Item item) => PartialStacks.Contains((item.type,item.prefix)) ||
+            ImproveGamePickup.MatchesEnabled(Containers,item);
+        internal bool AcceptsInTerminal(Item item) => Mode!=TerminalMagnet.PickupMode.Matching ||
+            (!item.IsACoin && !item.favorited && Bank.Stock.Exists(stored=>stored.type==item.type));
     }
-    internal static bool RouteWand(Player p,Item item){
+    private static readonly Dictionary<int,MagnetPreferences> magnets=new();
+    private static int lastMagnet=int.MinValue;
+    private static byte lastContainers;
+    private static HashSet<(int Type,int Prefix)> partialStacks=new(),lastPartialStacks=new();
+    internal static void ForgetMagnet(int who)=>magnets.Remove(who);
+    internal static void SetMagnet(Player p,int team,BinaryReader reader){
+        int mode=reader.ReadInt32();
+        byte containers=reader.ReadByte();
+        int count=reader.ReadUInt16();
+        if(!TeamNetwork.TryBank(p,team,out _,out var bank) || !Enum.IsDefined(typeof(TerminalMagnet.PickupMode),mode) || count>700){
+            magnets.Remove(p.whoAmI);
+            return;
+        }
+        var partial=new HashSet<(int Type,int Prefix)>();
+        for(int i=0;i<count;i++)partial.Add((reader.ReadInt32(),reader.ReadInt32()));
+        magnets[p.whoAmI]=new(team,(TerminalMagnet.PickupMode)mode,bank,containers,partial);
+    }
+    internal static bool CanReserve(Item item,Player player){
+        // FindOwner runs before the client can pick up a world item, including when its backpack is full.
+        return !item.IsAir && !item.instanced && !ItemID.Sets.IsAPickup[item.type] && !item.GetGlobalItem<TerminalDelivery>().Pending &&
+            !player.dead && magnets.TryGetValue(player.whoAmI,out var prefs) && prefs.Team==player.team &&
+            (prefs.AcceptsInTerminal(item) || prefs.ContainerHasRoom(item));
+    }
+    internal static bool RouteWand(Player p,Item item,int x,int y){
         if(item.IsAir || ItemID.Sets.IsAPickup[item.type] || !magnets.TryGetValue(p.whoAmI,out var prefs) ||
            !TeamNetwork.TryBank(p,prefs.Team,out var key,out var bank))return false;
-        var mode=(TerminalMagnet.PickupMode)prefs.Mode;
-        if(mode==TerminalMagnet.PickupMode.Matching && (item.IsACoin || item.favorited || !bank.Stock.Any(i=>i.type==item.type)))return false;
-        if(mode==TerminalMagnet.PickupMode.Overflow){
+        if(!prefs.AcceptsInTerminal(item))return false;
+        if(prefs.ContainerHasRoom(item) && TryDropWandItem(p,item,x,y))return true;
+        if(prefs.Mode==TerminalMagnet.PickupMode.Overflow){
             var before=p.inventory.Take(58).Select(i=>(i.type,i.stack,i.prefix)).ToArray();
             SharedActions.Give(p,item);
             for(int i=0;i<before.Length;i++){
@@ -47,6 +74,25 @@ internal static class TeamSupply
         }
         if(!item.IsAir){bank.Store(item);TeamNetwork.SupplyChanged(key,bank);}
         return true;
+    }
+    private static bool TryDropWandItem(Player player,Item item,int x,int y){
+        // NewItem can evict an existing drop when every world slot is occupied.
+        for(int i=0;i<Main.maxItems;i++){
+            if(Main.item[i].active || Main.timeItemSlotCannotBeReusedFor[i]!=0)continue;
+            var source=new EntitySource_TileBreak(x,y,"ChestBrokenFromBlastsWand");
+            int index=Item.NewItem(source,player.Hitbox,item,noBroadcast:true);
+            if((uint)index>=Main.maxItems)return false;
+            var drop=Main.item[index];
+            drop.whoAmI=index;
+            drop.velocity=Microsoft.Xna.Framework.Vector2.Zero;
+            drop.noGrabDelay=0;
+            drop.playerIndexTheItemIsReservedFor=player.whoAmI;
+            drop.keepTime=60;
+            NetMessage.SendData(MessageID.SyncItem,-1,-1,null,index);
+            NetMessage.SendData(MessageID.ItemOwner,-1,-1,null,index);
+            return true;
+        }
+        return false;
     }
     internal static bool Active=>Main.netMode==NetmodeID.MultiplayerClient && unlocked && Main.LocalPlayer.team==team;
     internal static List<Item> StockView(TeamBank bank){
@@ -76,6 +122,7 @@ internal static class TeamSupply
     }
     private static void ClearClient(){
         TeamClient.InventoryTeam=-1;lastMagnet=int.MinValue;ammo=new();remaining=grant=weaponType=0;retryAmmo=0;pickups.Clear();fallback.Clear();
+        containerPickup=null;partialStacks.Clear();lastPartialStacks.Clear();
         receiving.Clear();Goals=Array.Empty<(int,int)>();Status=Array.Empty<TerminalOrders.StatusEntry>();GroupRows=Array.Empty<(string,int,int,int,int)>();
     }
     internal static void ClientTick(Player player,Guid identity){
@@ -85,14 +132,22 @@ internal static class TeamSupply
         }
         var magnet=player.GetModPlayer<TerminalMagnet>();
         int mode=magnet.Available?(int)magnet.Route:-1;
-        if(Active && lastMagnet!=mode){
-            lastMagnet=mode;
-            var msg=TeamNetwork.Packet(TeamOp.MagnetPrefs,team);msg.Write(mode);msg.Send();
-        }
+        if(Active)SendMagnetPreferences(player,mode);
         if(grant!=0 && (player.HeldItem.type!=weaponType || TeamClient.Open)){
             var msg=TeamNetwork.Packet(TeamOp.AmmoReturn,team);msg.Write(grant);msg.Send();
             grant=remaining=0;ammo=new();retryAmmo=0;
         }
+    }
+    private static void SendMagnetPreferences(Player player,int mode){
+        partialStacks.Clear();
+        byte containers=mode<0?(byte)0:ImproveGamePickup.GetCapacity(player,partialStacks);
+        if(lastMagnet==mode && lastContainers==containers && partialStacks.SetEquals(lastPartialStacks))return;
+        var msg=TeamNetwork.Packet(TeamOp.MagnetPrefs,team);
+        msg.Write(mode);msg.Write(containers);msg.Write((ushort)partialStacks.Count);
+        foreach(var (type,prefix) in partialStacks){msg.Write(type);msg.Write(prefix);}
+        msg.Send();
+        lastMagnet=mode;lastContainers=containers;
+        (lastPartialStacks,partialStacks)=(partialStacks,lastPartialStacks);
     }
     internal static Item Choose(Player p,Item weapon){
         if(!Active || TeamClient.Open || p.HeldItem.type!=weapon.type)return null;
@@ -110,20 +165,47 @@ internal static class TeamSupply
         p.GetModPlayer<TerminalMagnet>().Available && !item.instanced && !ItemID.Sets.IsAPickup[item.type] &&
         fallback.GetValueOrDefault(item.whoAmI)<=Main.GameUpdateCount;
     internal static bool InterceptPickup(Item item,Player p){
+        if(ReferenceEquals(containerPickup,item))containerPickup=null;
         if(!CanAttract(item,p) || !p.Hitbox.Intersects(item.Hitbox))return false;
+        int index=item.whoAmI;
+        if((uint)index>=Main.maxItems || !ReferenceEquals(Main.item[index],item))return false;
+        // An outstanding server claim owns this pickup until its reply, even if the bag changes.
+        if(pickups.ContainsKey(index)){
+            RequestPickup(item,p.GetModPlayer<TerminalMagnet>().Route);
+            return true;
+        }
+        if(ImproveGamePickup.CanAccept(p,item)){
+            containerPickup=item;
+            stackBeforeContainer=item.stack;
+            return false;
+        }
+        return RouteWorldPickup(item,p,false);
+    }
+    internal static Item AfterContainerPickup(On_Player.orig_PickupItem original,Player player,int who,int index,Item item){
+        // Vanilla reaches PickupItem only if the preceding OnPickup hooks left a remainder.
+        if(ReferenceEquals(containerPickup,item) && player==Main.LocalPlayer){
+            containerPickup=null;
+            if(CanAttract(item,player) && RouteWorldPickup(item,player,item.stack!=stackBeforeContainer))return item;
+        }
+        return original(player,who,index,item);
+    }
+    private static bool RouteWorldPickup(Item item,Player p,bool syncRemainder){
         var mode=p.GetModPlayer<TerminalMagnet>().Route;
         if(mode==TerminalMagnet.PickupMode.Overflow){
             checkingSpace=true;
             try{if(p.ItemSpace(item).CanTakeItemToPersonalInventory)return false;}
             finally{checkingSpace=false;}
         }
+        if(syncRemainder)NetMessage.SendData(MessageID.SyncItem,-1,-1,null,item.whoAmI);
+        RequestPickup(item,mode);
+        return true;
+    }
+    private static void RequestPickup(Item item,TerminalMagnet.PickupMode mode){
         int index=item.whoAmI;
-        if((uint)index>=Main.maxItems || !ReferenceEquals(Main.item[index],item))return false;
         if(pickups.GetValueOrDefault(index)<=Main.GameUpdateCount){
             var msg=TeamNetwork.Packet(TeamOp.Collect,team);msg.Write(index);msg.Write(item.type);msg.Write(item.stack);
             msg.Write(item.prefix);msg.Write((byte)mode);msg.Send();pickups[index]=Main.GameUpdateCount+30;
         }
-        return true;
     }
     internal static void Release(int who,bool notify=true){
         if(!allowances.Remove(who,out var old))return;
