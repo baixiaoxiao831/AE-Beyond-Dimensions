@@ -10,7 +10,7 @@ using Terraria.ModLoader.IO;
 
 namespace AEBeyondDimensions;
 
-internal enum TeamOp : byte { Open, Close, Page, Deposit, Withdraw, Order, Cancel, Snapshot, Closed, BagSlot, Accepted, NativeAction, Pause, Subscribe, Access, Detail, DetailEnd, AmmoRequest, AmmoGrant, AmmoUsed, AmmoReturn, Collect, CollectResult, AmmoBalance, ChestLoot, SweepDeposit, WrongController, ImportOffer, ImportBegin, ImportRequest, ImportPart, ImportReceipt, CancelGroup, ReorderGroups, SharedAction, BenchView, EquippedSlot, ForgeItem, ExternalImport, ImportResult, MagnetPrefs, InventoryPreview, ForgeReceipt, ViewPatch, ViewCommit, BenchItem }
+internal enum TeamOp : byte { Open, Close, Page, Deposit, Withdraw, Order, Cancel, Snapshot, Closed, BagSlot, Accepted, NativeAction, Pause, Subscribe, Access, Detail, DetailEnd, AmmoRequest, AmmoGrant, AmmoUsed, AmmoReturn, Collect, CollectResult, AmmoBalance, ChestLoot, SweepDeposit, WrongController, ImportOffer, ImportBegin, ImportRequest, ImportPart, ImportReceipt, CancelGroup, ReorderGroups, SharedAction, BenchView, EquippedSlot, ForgeItem, ExternalImport, ImportResult, MagnetPrefs, InventoryPreview, ForgeReceipt, ViewPatch, ViewCommit, BenchItem, Arena, Quantum, QuantumBridge, QuantumMail, QuantumReceipt, QuantumNotice }
 internal enum TeamTab : byte { Stock, Stations, Orders }
 internal static class TeamNetwork
 {
@@ -36,6 +36,9 @@ internal static class TeamNetwork
             NetMessage.SendData(MessageID.SyncEquipment,-1,player.whoAmI,null,player.whoAmI,i);
         }
     }
+    internal static void CardChanged(int who,Guid pair){
+        if(owners.TryGetValue(who,out var id))QuantumRelay.Register(id,pair,Main.player[who].team);
+    }
     internal static Guid Owner(int who)=>owners[who];
     private static readonly Dictionary<int,Guid> owners=new();
     private static readonly Dictionary<int,Session> sessions=new();
@@ -48,8 +51,8 @@ internal static class TeamNetwork
         key=TeamWorld.KeyFor(team,id);
         return TeamWorld.Banks.TryGetValue(key,out bank);
     }
-    internal static void Forget(int who){TeamSupply.ForgetMagnet(who);SharedActions.Release(who);LegacyStockTransfer.Forget(who);lastViews.Remove(who);owners.Remove(who);sessions.Remove(who);lastViews.Remove(who);watching.Remove(who);TeamSupply.Release(who,false);}
-    internal static void Reset(){lastViews.Clear();SharedActions.Reset();owners.Clear();sessions.Clear();watching.Clear();supplyChanges.Clear();TeamSupply.Reset();TeamClient.Reset();TeamClient.CompletedView=0;}
+    internal static void Forget(int who){QuantumRelay.Forget(who);TeamSupply.ForgetMagnet(who);SharedActions.Release(who);LegacyStockTransfer.Forget(who);lastViews.Remove(who);owners.Remove(who);sessions.Remove(who);lastViews.Remove(who);watching.Remove(who);TeamSupply.Release(who,false);}
+    internal static void Reset(){QuantumRelay.Reset();lastViews.Clear();SharedActions.Reset();owners.Clear();sessions.Clear();watching.Clear();supplyChanges.Clear();TeamSupply.Reset();TeamClient.Reset();TeamClient.CompletedView=0;}
     internal static ModPacket Packet(TeamOp op,int token){
         var packet=ModContent.GetInstance<ProbeMod>().GetPacket();
         packet.Write((byte)op);packet.Write(token);
@@ -61,6 +64,21 @@ internal static class TeamNetwork
     }
     internal static void Handle(BinaryReader reader,int who){
         var op=(TeamOp)reader.ReadByte();int token=reader.ReadInt32();
+        if(op==TeamOp.QuantumBridge){
+            if(who==256 && Main.netMode==NetmodeID.Server && ModLoader.HasMod("SubworldLibrary"))
+                QuantumRelay.Bridge(reader,token);
+            return;
+        }
+        if(op==TeamOp.QuantumMail || op==TeamOp.QuantumNotice){
+            if(Main.netMode==NetmodeID.MultiplayerClient)QuantumRelay.Client(op,reader);
+            return;
+        }
+        if (op == TeamOp.Quantum) { QuantumLinks.Receive(reader,who,token); return; }
+        if (op == TeamOp.Arena)
+        {
+            if (ModLoader.HasMod("SubworldLibrary")) ArenaTravel.Receive(reader, who, token);
+            return;
+        }
         if(Main.netMode==NetmodeID.MultiplayerClient){
             if(op is TeamOp.ImportOffer or TeamOp.ImportRequest or TeamOp.ImportReceipt){
                 Main.LocalPlayer.GetModPlayer<LegacyStockTransfer>().Client(op,token,reader);return;
@@ -70,6 +88,12 @@ internal static class TeamNetwork
         }
         if(Main.netMode!=NetmodeID.Server || (uint)who>=Main.maxPlayers)return;
         var player=Main.player[who];
+        if(op==TeamOp.QuantumReceipt){
+            var receipt=new Guid(reader.ReadBytes(16));
+            if(owners.TryGetValue(who,out var recipient))QuantumRelay.Receipt(recipient,receipt);
+            return;
+        }
+        if(QuantumRelay.Handle(player,op,token,reader))return;
         if(op is TeamOp.ImportBegin or TeamOp.ImportPart){
             TeamBank importBank=null;string bankKey="";
             if(sessions.TryGetValue(who,out var visit) && visit.Token==token &&
@@ -139,6 +163,12 @@ internal static class TeamNetwork
             var id=new Guid(reader.ReadBytes(16));var x=reader.ReadInt32();var y=reader.ReadInt32();long clientView=reader.ReadInt64();
             if(id==Guid.Empty || owners.TryGetValue(who,out var old) && old!=id)return;
             owners[who]=id;
+            var channel=player.GetModPlayer<TerminalMagnet>().RemotePair;
+            if(x==-1 && y==-1 && channel!=Guid.Empty && QuantumRelay.InDimension){
+                SharedActions.Release(who);sessions.Remove(who);lastViews.Remove(who);
+                QuantumRelay.Open(player,token,id,channel);
+                return;
+            }
             if(x!=-1 || y!=-1){
                 if(!WorldGen.InWorld(x,y,1) || Vector2.DistanceSquared(player.Center,new Vector2(x*16+8,y*16+8))>160*160 ||
                    !ControllerBinding.TryTile(x,y,out var anchor) || !ControllerBinding.OpenFor(anchor,player.team)){
@@ -153,6 +183,7 @@ internal static class TeamNetwork
             sessions[who]=opened;
             if(!TeamWorld.Banks.TryGetValue(key,out var bank))TeamWorld.Banks[key]=bank=new();
             if(!watching.TryGetValue(who,out var watchedKey) || watchedKey!=key)Subscribe(player,id);
+            else if(!QuantumRelay.InDimension)QuantumRelay.DeliverLocal(id,who);
             TerminalWorkArea.RecoverDuplicates(bank.Stations,bank.Store);
             SendView(who,opened,bank,clientView:clientView);ForgeTransfers.Resend(id,who,token);LegacyStockTransfer.Offer(who,token,key);return;
         }
@@ -330,10 +361,18 @@ internal static class TeamNetwork
         }
         var end=Packet(TeamOp.ViewCommit,s.Token);end.Write(preview);end.Write((byte)team);
         long stamp=++nextViewStamp;
-        end.Write(s.Sequence);end.Write(bank.Revision);end.Write(stamp);end.Send(who);
+        end.Write(s.Sequence);end.Write(bank.Revision);end.Write(stamp);end.Write(!preview && QuantumRelay.Active(who));end.Send(who);
         lastViews[who]=new(key,s.Token,preview,current,stamp);
     }
+    internal static void RemoteView(Player player,int token,int sequence,int revision,ViewRow[] rows){
+        var session=new Session { Key="quantum/"+token,Token=token,Sequence=sequence };
+        SendView(player.whoAmI,session,new TeamBank {Revision=revision},captured:new ViewState([rows,[],[]]));
+    }
     private static void Subscribe(Player p,Guid id){
+        if(!QuantumRelay.InDimension){
+            QuantumRelay.Register(id,p.GetModPlayer<TerminalMagnet>().RemotePair,p.team);
+            QuantumRelay.DeliverLocal(id,p.whoAmI);
+        }
         string key=TeamWorld.KeyFor(p.team,id);
         if(watching.TryGetValue(p.whoAmI,out var old) && old!=key)TeamSupply.Release(p.whoAmI);
         bool unlocked=TeamWorld.Unlocked.Contains(id);
@@ -371,7 +410,7 @@ internal static class TeamNetwork
         var view=Capture(b);var changes=new Dictionary<ViewState,List<Patch>>();
         foreach(var (who,bankKey) in watching){
             if(bankKey!=key || !Main.player[who].active || !Owns(who,key))continue;
-            if(!sessions.ContainsKey(who))SendView(who,new Session(),b,true,view,changes);
+            if(!sessions.ContainsKey(who) && !QuantumRelay.Active(who))SendView(who,new Session(),b,true,view,changes);
             if(orders)SendDetails(who,b);
         }
         foreach(var (who,s) in sessions)
@@ -379,6 +418,7 @@ internal static class TeamNetwork
                 TeamWorld.KeyFor(Main.player[who].team,owners[who])==key)SendView(who,s,b,false,view,changes);
     }
     internal static void Tick(){
+        QuantumRelay.Tick();
         TeamSupply.ServerTick();
         if(Main.GameUpdateCount%6==0 && supplyChanges.Count!=0){
             foreach(var (key,bank) in supplyChanges)PushViews(key,bank,false);

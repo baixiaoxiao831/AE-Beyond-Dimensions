@@ -404,8 +404,8 @@ internal sealed class EquipmentPane : UIElement
         if (lastRow>0)
         {
             var nav=origin+new Vector2(cell*columns+2,0);
-            if (IconButton(batch,nav,TextureAssets.CraftUpButton.Value,null,TerminalText.Get("向上滚动"),stationRow>0)) stationRow--;
-            if (IconButton(batch,nav+new Vector2(0,30),TextureAssets.CraftDownButton.Value,null,TerminalText.Get("向下滚动"),stationRow<lastRow)) stationRow++;
+            if (IconButton(batch,nav,ModContent.Request<Texture2D>("AEBeyondDimensions/Assets/Sort/Ascending").Value,null,TerminalText.Get("向上滚动"),stationRow>0,includesFrame:true)) stationRow--;
+            if (IconButton(batch,nav+new Vector2(0,30),ModContent.Request<Texture2D>("AEBeyondDimensions/Assets/Sort/Descending").Value,null,TerminalText.Get("向下滚动"),stationRow<lastRow,includesFrame:true)) stationRow++;
         }
         Main.inventoryScale=(cell-2)/52f;
         int start=stationRow*columns;
@@ -584,7 +584,7 @@ internal sealed class EquipmentPane : UIElement
         var source = frame ?? icon.Bounds;
         float scale = (size-4f) / Math.Max(source.Width, source.Height);
         if (includesFrame)
-            batch.Draw(icon,new Rectangle((int)position.X,(int)position.Y,size,size),hovered ? Color.White : Color.White * .96f);
+            batch.Draw(icon,new Rectangle((int)position.X,(int)position.Y,size,size),!enabled ? Color.White * .45f : hovered ? Color.White : Color.White * .96f);
         else {
         TerminalSkin.Panel(batch,new Rectangle((int)position.X,(int)position.Y,size,size));
         batch.Draw(icon, position + new Vector2(size / 2f), source, Color.White * (enabled ? 1f : .45f),

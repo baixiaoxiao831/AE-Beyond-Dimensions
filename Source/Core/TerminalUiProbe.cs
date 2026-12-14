@@ -150,6 +150,10 @@ public sealed class TerminalSystem : ModSystem
             sidebarLayerName = "Adaptive Recipe Browser: Query";
             if (browser.Version >= new Version(0,1,39))
                 browser.Call("RegisterTerminalGuide", (Func<bool>)(()=>TerminalGuide.Instance.Open));
+            if (browser.Version >= new Version(0,1,118))
+                browser.Call("RegisterGuideLine",(Func<SpriteBatch,string,Rectangle,bool>)TerminalGuide.Instance.DrawHold);
+            if (browser.Version >= new Version(0,1,116))
+                browser.Call("RegisterGuideHover",(Func<Item,string>)TerminalGuide.Instance.Hover);
             if (browser.Version >= new Version(0,1,55))
                 browser.Call("RegisterBenchMaterials", (Func<int,(int,bool)[]>)(id =>
                     Main.LocalPlayer.GetModPlayer<TerminalBench>().MaterialStatus(id)));

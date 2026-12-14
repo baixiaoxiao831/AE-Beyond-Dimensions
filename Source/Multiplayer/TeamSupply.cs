@@ -43,7 +43,7 @@ internal static class TeamSupply
         int mode=reader.ReadInt32();
         byte containers=reader.ReadByte();
         int count=reader.ReadUInt16();
-        if(!TeamNetwork.TryBank(p,team,out _,out var bank) || !Enum.IsDefined(typeof(TerminalMagnet.PickupMode),mode) || count>700){
+        if(!TeamNetwork.TryBank(p,team,out _,out var bank) || !Enum.IsDefined(typeof(TerminalMagnet.PickupMode),mode) || mode==(int)TerminalMagnet.PickupMode.None || count>700){
             magnets.Remove(p.whoAmI);
             return;
         }
@@ -127,11 +127,15 @@ internal static class TeamSupply
     }
     internal static void ClientTick(Player player,Guid identity){
         if(player.team!=team){
+            // Subworld Library keeps the client team but a new server slot starts neutral.
+            // Synchronize it before the initial subscription on both legs of a trip.
+            if(team==-1 && player.team!=0 && ModLoader.HasMod("SubworldLibrary"))
+                NetMessage.SendData(MessageID.PlayerTeam,-1,-1,null,player.whoAmI);
             ClearClient();unlocked=false;team=player.team;
             var msg=TeamNetwork.Packet(TeamOp.Subscribe,team);msg.Write(identity.ToByteArray());msg.Send();
         }
         var magnet=player.GetModPlayer<TerminalMagnet>();
-        int mode=magnet.Available?(int)magnet.Route:-1;
+        int mode=magnet.RoutesPickups?(int)magnet.Route:-1;
         if(Active)SendMagnetPreferences(player,mode);
         if(grant!=0 && (player.HeldItem.type!=weaponType || TeamClient.Open)){
             var msg=TeamNetwork.Packet(TeamOp.AmmoReturn,team);msg.Write(grant);msg.Send();
@@ -162,7 +166,7 @@ internal static class TeamSupply
         if(remaining==0){retryAmmo=0;grant=0;}
     }
     internal static bool CanAttract(Item item,Player p)=>!checkingSpace && Active && p==Main.LocalPlayer && !item.GetGlobalItem<TerminalDelivery>().Pending &&
-        p.GetModPlayer<TerminalMagnet>().Available && !item.instanced && !ItemID.Sets.IsAPickup[item.type] &&
+        p.GetModPlayer<TerminalMagnet>().RoutesPickups && !item.instanced && !ItemID.Sets.IsAPickup[item.type] &&
         fallback.GetValueOrDefault(item.whoAmI)<=Main.GameUpdateCount;
     internal static bool InterceptPickup(Item item,Player p){
         if(ReferenceEquals(containerPickup,item))containerPickup=null;
@@ -230,7 +234,7 @@ internal static class TeamSupply
             bool ok=item.active && !item.IsAir && !item.instanced && item.type==type && item.stack==count && item.prefix==prefix &&
                 !ItemID.Sets.IsAPickup[type] && item.noGrabDelay==0 && item.shimmerTime==0 && reach.Intersects(item.Hitbox) &&
                 (item.playerIndexTheItemIsReservedFor==who || item.playerIndexTheItemIsReservedFor==255) &&
-                Enum.IsDefined(mode) && (mode!=TerminalMagnet.PickupMode.Matching || (!item.IsACoin && !item.favorited && bank.Stock.Any(i=>i.type==type))) &&
+                Enum.IsDefined(mode) && mode!=TerminalMagnet.PickupMode.None && (mode!=TerminalMagnet.PickupMode.Matching || (!item.IsACoin && !item.favorited && bank.Stock.Any(i=>i.type==type))) &&
                 ItemLoader.CanPickup(item,p);
             if(ok){bank.Store(item.Clone());item.TurnToAir();item.active=false;NetMessage.SendData(MessageID.SyncItem,-1,-1,null,index);TeamNetwork.SupplyChanged(key,bank);}
             var result=TeamNetwork.Packet(TeamOp.CollectResult,p.team);result.Write(index);result.Write(ok);result.Send(who);return;

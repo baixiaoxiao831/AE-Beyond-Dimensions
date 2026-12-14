@@ -44,7 +44,7 @@ public sealed class TerminalChestLoot : ModSystem
             original(receiver,reward);
             return;
         }
-        if(TeamSupply.Active && !reward.IsAir && !ItemID.Sets.IsAPickup[reward.type] && p.GetModPlayer<TerminalMagnet>().Available){
+        if(TeamSupply.Active && !reward.IsAir && !ItemID.Sets.IsAPickup[reward.type] && p.GetModPlayer<TerminalMagnet>().RoutesPickups){
             var item=reward.Clone();
             var mode=p.GetModPlayer<TerminalMagnet>().Route;
             if(mode==TerminalMagnet.PickupMode.Overflow)

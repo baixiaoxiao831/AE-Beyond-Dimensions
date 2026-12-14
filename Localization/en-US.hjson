@@ -13,7 +13,86 @@ Mods: {
 			Halo: Flux Ring 10×10
 		}
 
+		Subworlds.ArenaWorld.DisplayName: Battle Dimension
+
+		Arena: {
+			Title: Battle Dimension
+			Setup: Battle Dimension Setup
+			Environment: Arena Settings
+			Biome: Biome
+			VanillaTab: Vanilla biomes
+			ModTab: Modded biomes
+			AllMods: All mods
+			SearchBiomes: Search by name or ID
+			NoBiomes: No matching biomes
+			Active: Active
+			ModBiomeHint: Mod biome effects apply. Terrain and event checks remain.
+			Subregion: Also activates {0} for the mod’s biome checks.
+			Natural: Natural
+			Hallow: Hallow
+			Corruption: Corruption
+			Crimson: Crimson
+			Jungle: Jungle
+			Snow: Snow
+			Desert: Desert
+			Mushroom: Mushroom
+			Underworld: Underworld
+			Dungeon: Dungeon
+			UnderworldHint: Simulates the Underworld. Depth and liquids stay unchanged.
+			DungeonHint: Simulates the Dungeon. Depth, bricks and walls stay unchanged.
+			Platform: "Platform: "
+			DefaultPlatform: Dimensional Lightbridge
+			PlatformHint: Generated platforms glow and drop no items.
+			EditSpacing: Double-click to enter 4–256 tiles. Enter confirms, Esc cancels.
+			Spacing: Platform spacing
+			Tiles: "{0} tiles"
+			Time: Time of day
+			Day: Day
+			Night: Night
+			Save: Save
+			Enter: Save & enter
+			Apply: Apply
+			Return: Return to main world
+			Cancel: Cancel
+			MainOnly: Enter the battle dimension from the main world.
+			Saved: Platform settings saved.
+			Applied: Biome and time of day applied.
+			Shared: Applies to everyone on arena reload
+			SharedEnvironment: Applies to everyone in the arena now
+			Changed: Another player changed these settings. Reopen the teleporter.
+		}
+
+		Quantum: {
+			Remove: Channel {0} · Shift + right-click to retrieve
+			Install: Hold an entangled singularity and right-click the center
+			Center: Right-click the center of the completed structure
+			NeedCard: Install a Quantum Card in the dedicated terminal slot first
+			Duplicate: A ring already uses this channel. Install the other half in the terminal
+			LargeItem: This item has too much data for a remote transfer. Move it in the main world.
+			StorageOnly: Remote terminals support storage transfers. Return to the main world for other actions.
+			BagFull: Free an inventory slot and reopen the terminal to receive your item.
+			ReturnFirst: Return to the main world before changing the quantum card or singularity.
+			Matched: Channel {0} · Paired with a ring
+			Removed: Retrieved the singularity for channel {0}
+			Installed: Channel {0} · Installed in ring
+			CardSlot: Quantum Card slot
+			PairSlot: Terminal singularity slot
+			Insert: Insert one entangled singularity here and the other in a ring
+			Waiting: Channel {0} · No matching ring in this world
+			RemoveFirst: Remove the terminal singularity first
+		}
+
+		OtherDimension: Pair a quantum ring in the main world to access the terminal across dimensions.
+		OtherDimensionOffline: No main-world storage connection. Check the ring channel and activate the ME Controller in the main world.
+		QuantumChannel: Quantum channel: {0}
+
 		Tiles: {
+			LargeQuantumRingTile.MapEntry: Quantum Ring Frame
+			LargeQuantumLinkTile.MapEntry: Quantum Link Chamber
+			QuantumRingTile.MapEntry: Quantum Ring Frame
+			QuantumLinkTile.MapEntry: Quantum Link Chamber
+			ArenaTeleporterTile.MapEntry: Battle Dimension Teleporter
+			ArenaPlatformTile.MapEntry: Dimensional Lightbridge
 			TowerControllerTile.MapEntry: ME Controller · Signal Tower (6×12)
 			BridgeControllerTile.MapEntry: ME Controller · Relay Bridge (14×6)
 			HaloControllerTile.MapEntry: ME Controller · Flux Ring (10×10)
@@ -23,6 +102,40 @@ Mods: {
 		}
 
 		Items: {
+			QuantumCard: {
+				DisplayName: Quantum Card
+				Tooltip: Install in the dedicated terminal slot to unlock singularity installation in the terminal and ring
+			}
+
+			QuantumRing: {
+				DisplayName: Quantum Ring Frame
+				Tooltip: Place eight frames around a Quantum Link Chamber to form a ring spanning 6×6 tiles
+			}
+
+			QuantumLinkChamber: {
+				DisplayName: Quantum Link Chamber
+				Tooltip: Place at the center of a Quantum Ring to hold a Quantum Entangled Singularity
+			}
+
+			Singularity: {
+				DisplayName: Singularity
+				Tooltip: ""
+			}
+
+			EntangledSingularity: {
+				DisplayName: Quantum Entangled Singularity
+				Tooltip: With a Quantum Card installed, put one in the terminal and right-click the ring center with the other
+			}
+
+			ArenaTeleporterItem: {
+				DisplayName: Battle Dimension Teleporter
+				Tooltip:
+					'''
+					Right-click to enter the battle dimension. Shift + right-click to choose a platform and adjust spacing.
+					Inside, right-click the teleporter to change the biome or time of day, or return to the main world.
+					'''
+			}
+
 			MEControllerItem: {
 				DisplayName: ME Controller
 				Tooltip: Place and right-click to permanently unlock the terminal for this character

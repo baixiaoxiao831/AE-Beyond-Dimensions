@@ -17,6 +17,7 @@ namespace AEBeyondDimensions;
 internal static class TeamClient
 {
     internal static bool Open {get;private set;}
+    internal static bool Remote {get;private set;}
     private static bool opening;
     internal static bool InSession(int id)=>Open && id==token && Main.LocalPlayer.team==Team;
     private static int pendingBench=-1;
@@ -43,7 +44,7 @@ internal static class TeamClient
         if(DisplayedReceipt!=0)dismissed[Team]=DisplayedReceipt;
         DisplayedReceipt=0;
         if(Open && !Main.dedServ)Main.LocalPlayer.GetModPlayer<TerminalBench>().ClearRemote();
-        Open=opening=false;pendingBench=-1;product=seq=sent=0;Orders=new();Preview=Array.Empty<(int,long)>();dirtyTabs[2]=true;
+        Open=Remote=opening=false;pendingBench=-1;product=seq=sent=0;Orders=new();Preview=Array.Empty<(int,long)>();dirtyTabs[2]=true;
     }
     internal static void Request(int x=-1,int y=-1){
         if(Open || opening)return;
@@ -76,10 +77,18 @@ internal static class TeamClient
         var packet=TeamNetwork.Packet(TeamOp.SweepDeposit,token);
         packet.Write((byte)index);packet.Write(item.type);packet.Write(item.stack);packet.Write(item.prefix);packet.Send();
     }
-    internal static bool Shared(SharedAction action,int index=0)=>Send(TeamOp.SharedAction,w=>{
+    private static bool LocalOnly(){
+        Main.NewText(QuantumLinks.Text("StorageOnly"));
+        return false;
+    }
+    internal static bool Shared(SharedAction action,int index=0){
+        if(Remote && action is not (SharedAction.DepositAll or SharedAction.QuickStack))return LocalOnly();
+        return Send(TeamOp.SharedAction,w=>{
         w.Write((byte)action);w.Write(index);w.Write(Main.LocalPlayer.GetModPlayer<TerminalSearchSettings>().UseEquipment);
-    });
+        });
+    }
     internal static bool Order(int type,int quantity){
+        if(Remote)return LocalOnly();
         var p=Main.LocalPlayer;
         var pins=InstantCraft.EncodeRoute(p.GetModPlayer<TerminalOrders>().Route);
         if(pins.Count>5000)return false;
@@ -90,6 +99,7 @@ internal static class TeamClient
         });
     }
     internal static bool Action(TeamOp op,TeamTab tab,int index){
+        if(Remote && tab!=TeamTab.Stock)return LocalOnly();
         if(index<0)return false;
         return Send(TeamOp.NativeAction,w=>{
             w.Write((byte)op);w.Write((byte)tab);w.Write(op==TeamOp.Deposit?0:index/TeamNetwork.PageSize);
@@ -132,7 +142,7 @@ internal static class TeamClient
             if(Open)SystemUI.EndTeamVisit();Reset();return;
         }
         if(op==TeamOp.Closed){
-            if(locked)Main.NewText(TerminalText.Get("制作并放置 ME 控制器，右键激活后解锁终端。"));
+            if(locked)Main.NewText(TerminalStorage.AccessHint());
             if(Open)SystemUI.EndTeamVisit();
             Reset();return;
         }
@@ -159,6 +169,7 @@ internal static class TeamClient
         }
         int acknowledged=r.ReadInt32(),version=r.ReadInt32();
         CompletedView=r.ReadInt64();
+        bool remote=r.ReadBoolean();
         if(dirtyTabs[0]){
             Stock=incoming[0].ToArray();
             var delivered=Stock.Where(i=>stockInfo.TryGetValue(i,out var info) && info.Receipt!=0).ToArray();
@@ -174,7 +185,7 @@ internal static class TeamClient
         Array.Clear(dirtyTabs);
         InventoryTeam=team;
         if(passive)return;
-        Team=team;seq=acknowledged;sent=Math.Max(sent,seq);revision=version;
+        Remote=remote;Team=team;seq=acknowledged;sent=Math.Max(sent,seq);revision=version;
         bool first=!Open;Open=true;opening=false;
         if(first)SystemUI.BeginTeamVisit();
         if(pendingBench>=0){

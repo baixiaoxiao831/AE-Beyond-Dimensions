@@ -15,7 +15,51 @@ internal static class SingleTerminal
     private static TeamBank? active;
     internal static byte Color {get;private set;}
     internal static bool Selected=>active!=null;
+    // Keep the live bank out of the destination world's save. Only the original
+    // controller may reclaim it when Subworld Library reloads the main world.
+    private sealed record Trip(string Token, Guid World, Guid Owner, Guid Pair, string Key, byte Color, TeamBank Bank);
+    private static Trip trip;
+    private static bool arriving;
+    internal static bool Remote => trip!=null && active==trip.Bank && visiting;
+    private static bool visiting;
+    internal static bool Connected(Guid pair)=>Remote && trip.Pair==pair;
+    internal static string Depart(){
+        // The library invokes the same hook again on the way back.
+        if(visiting && trip!=null){
+            if(Remote)Capture();
+            return trip.Token;
+        }
+        trip=null;
+        if(current==null || current!=Main.LocalPlayer || active==null || !current.GetModPlayer<TerminalStorage>().Unlocked)return "";
+        var owner=current.GetModPlayer<TeamIdentity>().Key;
+        var pair=current.GetModPlayer<TerminalMagnet>().TerminalPair;
+        if(!QuantumLinks.Linked(pair) || !last.TryGetValue(owner,out var a) ||
+           !ControllerBinding.TryTile(a.X,a.Y,out var tile) || tile!=a)return "";
+        string key=Color==0?ControllerBinding.Neutral(a):TeamWorld.KeyFor(Color,owner);
+        if(!TeamWorld.Banks.TryGetValue(key,out var bank) || bank!=active)return "";
+        Capture();
+        trip=new(Guid.NewGuid().ToString("N"),Main.ActiveWorldFileData.UniqueId,owner,pair,key,Color,active);
+        return trip.Token;
+    }
+    internal static void Arrive(string token,bool subworld){
+        arriving=trip!=null && token==trip.Token;
+        visiting=arriving && subworld;
+    }
     internal static void Restore(Player player){
+        if(arriving && trip!=null && trip.Owner==player.GetModPlayer<TeamIdentity>().Key){
+            arriving=false;
+            if(visiting){
+                if(trip.Pair==player.GetModPlayer<TerminalMagnet>().TerminalPair){
+                    Color=trip.Color;
+                    Attach(player,trip.Bank);
+                    return;
+                }
+            }else if(Main.ActiveWorldFileData.UniqueId==trip.World &&
+                TeamWorld.Banks.TryGetValue(trip.Key,out var original) && original.ControllerId==trip.Bank.ControllerId){
+                TeamWorld.Banks[trip.Key]=trip.Bank;
+            }
+        }
+        trip=null;visiting=arriving=false;
         if(last.TryGetValue(player.GetModPlayer<TeamIdentity>().Key,out var a) &&
            ControllerBinding.TryTile(a.X,a.Y,out var tile) && a==tile)Select(player,a);
     }
@@ -55,13 +99,16 @@ internal static class SingleTerminal
         if(current==player && active==bank)return;
         current?.GetModPlayer<TerminalBench>().Refund();
         Capture();TerminalCursor.Clear();
+        Attach(player,bank);
+    }
+    private static void Attach(Player player,TeamBank bank){
         current=player;active=bank;
         player.GetModPlayer<TerminalStorage>().SelectStock(bank);
         player.GetModPlayer<TerminalWorkArea>().SelectStations(bank);
         player.GetModPlayer<TerminalOrders>().SelectOrders(bank);
     }
     internal static void MergeLegacy(){
-        if(current==null || active==null)return;
+        if(current==null || active==null || Remote)return;
         var transfer=current.GetModPlayer<LegacyStockTransfer>();
         if(!transfer.HasWork)return;
         var a=last[current.GetModPlayer<TeamIdentity>().Key];
@@ -85,6 +132,7 @@ internal static class SingleTerminal
             if(Guid.TryParse(row.GetString("id"),out var id))last[id]=new Point16(row.GetInt("x"),row.GetInt("y"));
     }
     internal static void Clear(){
+        if(Remote)Capture();
         current?.GetModPlayer<TerminalStorage>().ReleaseStock();
         current?.GetModPlayer<TerminalWorkArea>().ReleaseStations();
         current?.GetModPlayer<TerminalOrders>().ReleaseOrders();

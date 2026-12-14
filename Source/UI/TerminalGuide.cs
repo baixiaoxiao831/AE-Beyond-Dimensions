@@ -19,11 +19,18 @@ namespace AEBeyondDimensions;
 
 public sealed class GuideItemTooltip : GlobalItem
 {
-    public override bool AppliesToEntity(Item item,bool lateInstantiation) => item.ModItem is MagnetCard or ReforgeCard or ReforgeUpgradeCard or ShimmerCard || item.ModItem is MasterControlCard && ModLoader.HasMod("ImproveGame");
+    public override bool AppliesToEntity(Item item,bool lateInstantiation) => TerminalGuide.Entry(item)!="";
     public override void ModifyTooltips(Item item,List<TooltipLine> lines)
     {
         var hint=TerminalGuide.Instance.Hint;
         if (hint.Length>0) lines.Add(new TooltipLine(Mod,"Guide",hint){OverrideColor=Color.LightGray});
+    }
+    public override bool PreDrawTooltipLine(Item item,DrawableTooltipLine line,ref int yOffset)
+    {
+        if(line.Mod!=Mod.Name || line.Name!="Guide")return true;
+        var size=line.Font.MeasureString(line.Text)*line.BaseScale;
+        return !TerminalGuide.Instance.DrawHold(Main.spriteBatch,line.Text,
+            new Rectangle(line.X,line.Y,(int)MathF.Ceiling(size.X),(int)MathF.Ceiling(size.Y)));
     }
     public override bool PreDrawTooltip(Item item,ReadOnlyCollection<TooltipLine> lines,ref int x,ref int y)
     {
@@ -44,7 +51,10 @@ public sealed class TerminalGuide : ModSystem
     private string page="install", hovered="", holding="";
     private ulong lastHover;
     private long started;
-    private bool slots=true,cards, crafting, inventoryAtOpen;
+    private bool slots=true,cards, crafting, quantum, arena, inventoryAtOpen;
+    private static readonly string[] QuantumPages = ["singularity","pair","quantumCard","ring","link"];
+    private static readonly string[] ArenaPages = ["teleporter","platforms","environment"];
+    private static bool HasArena => ModLoader.HasMod("SubworldLibrary");
     private int scroll,visit;
     private string? jumpChapter;
     private string activeChapter="";
@@ -65,28 +75,60 @@ public sealed class TerminalGuide : ModSystem
         scroll=0;
         if(id is "crafting" or "order" or "plan")crafting=true;
         if(id=="install")slots=true;
+        if(ArenaPages.Contains(id))arena=true;
+        if(QuantumPages.Contains(id))quantum=true;
         if(CardPages.Contains(id))cards=true;
         if(id=="search"){search="";Main.clrInput();}
     }
     private Dictionary<string,string> Text => copy[Language.ActiveCulture.Name.StartsWith("zh")?"zh":"en"];
     internal string Title => Text["title"];
-    internal string Hint => key?.GetAssignedKeys().FirstOrDefault() is string binding ? string.Format(Text["hold"],binding) + (holding!="" && holding==hovered ? $"  {Math.Min(100,(int)(Stopwatch.GetElapsedTime(started).TotalMilliseconds/6))}%" : "") : "";
+    private string Binding => key?.GetAssignedKeys().FirstOrDefault();
+    private bool GuideDown => key?.Current == true || (Main.keyState.IsKeyDown(Keys.G) && Binding == null);
+    private const double HoldMs = 500;
+    private float Progress => (float)Math.Clamp(Stopwatch.GetElapsedTime(started).TotalMilliseconds / HoldMs,0,1);
+    internal string Hint => key == null ? "" : string.Format(Text["hold"],Binding ?? "G");
+
+    // Reuse the measured hint row so the tooltip stays still while the key is held.
+    internal bool DrawHold(SpriteBatch batch,string text,Rectangle row)
+    {
+        if(Open || holding.Length==0 || holding!=hovered || text!=Hint || row.Width<2 || row.Height<2)return false;
+        int steps=Math.Min(29,row.Width/2);
+        int lit=(int)(Progress*steps);
+        int width=Math.Max(1,(int)MathF.Round(row.Width/(steps*3f)));
+        int height=Math.Max(1,(int)MathF.Round(row.Height*.81f));
+        var pixel=TextureAssets.MagicPixel.Value;
+        for(int i=0;i<steps;i++){
+            int x=row.Left+(int)MathF.Round((i+.5f)*row.Width/steps-width*.5f);
+            var bar=new Rectangle(x,row.Top+(row.Height-height)/2,width,height);
+            batch.Draw(pixel,bar,i<lit?new Color(181,181,181):new Color(85,85,85));
+        }
+        return true;
+    }
     public override void Load()
     {
         if(Main.dedServ)return;
         copy=JsonSerializer.Deserialize<Dictionary<string,Dictionary<string,string>>>(Mod.GetFileBytes("Assets/Guide.json"))!;
         key=KeybindLoader.RegisterKeybind(Mod,"OpenItemGuide",Keys.G);
     }
-    internal bool ItemShortcutDown => key?.Current==true && hovered!="" && Main.GameUpdateCount-lastHover<=1;
-    internal void Hover(Item item)
+    internal bool ItemShortcutDown => GuideDown && hovered!="" && Main.GameUpdateCount-lastHover<=1;
+    internal static string Entry(Item item) => item.ModItem switch
     {
-        hovered=item.ModItem switch {MagnetCard=>"magnet",ShimmerCard=>"shimmer",ReforgeCard=>"reforge",ReforgeUpgradeCard=>"reforgeUpgrade",MasterControlCard when ModLoader.HasMod("ImproveGame")=>"control",_=>""};
+        MagnetCard=>"magnet", ShimmerCard=>"shimmer", ReforgeCard=>"reforge", ReforgeUpgradeCard=>"reforgeUpgrade",
+        MasterControlCard when ModLoader.HasMod("ImproveGame")=>"control",
+        Singularity=>"singularity", EntangledSingularity=>"pair", QuantumCard=>"quantumCard",
+        QuantumRing=>"ring", QuantumLinkChamber=>"link",
+        { Name: "ArenaTeleporterItem" } m when m.Mod == Instance.Mod => "teleporter", _=>""
+    };
+    internal string Hover(Item item)
+    {
+        hovered=Entry(item);
         lastHover=Main.GameUpdateCount;
+        return hovered.Length==0 ? "" : Hint;
     }
     internal void Show(string entry)
     {
         inventoryAtOpen=Main.playerInventory;
-        Open=true;holding="";slots=cards=crafting=hideNav=false;visits.Clear();visits.Add(entry);visit=0;Go(entry,false);
+        Open=true;holding="";slots=cards=crafting=quantum=arena=hideNav=false;visits.Clear();visits.Add(entry);visit=0;Go(entry,false);
     }
     private ulong? closedTick;
     internal bool ClosedThisTick => closedTick == Main.GameUpdateCount;
@@ -102,13 +144,12 @@ public sealed class TerminalGuide : ModSystem
             if(Main.keyState.IsKeyDown(Keys.Escape)&&Main.oldKeyState.IsKeyUp(Keys.Escape))Close();
             return;
         }
-        if(!key.Current || !Main.hasFocus || Main.drawingPlayerChat ||
+        if(!GuideDown || !Main.hasFocus || Main.drawingPlayerChat ||
             Main.GameUpdateCount-lastHover>1 || hovered=="" || !Main.mouseItem.IsAir){holding="";return;}
-        if(key.JustPressed){holding=hovered;started=Stopwatch.GetTimestamp();}
-        if(holding!=hovered){holding="";return;}
-        if(Stopwatch.GetElapsedTime(started).TotalMilliseconds>=600)Show(holding);
+        if(holding!=hovered){holding=hovered;started=Stopwatch.GetTimestamp();}
+        if(Progress>=1)Show(holding);
     }
-    internal GameInterfaceLayer? GuideLayer { get; private set; }
+    internal GameInterfaceLayer GuideLayer { get; private set; }
 
     public override void ModifyInterfaceLayers(List<GameInterfaceLayer> layers)
     {
@@ -181,21 +222,23 @@ public sealed class TerminalGuide : ModSystem
             if(Button(new Rectangle(pad,y,edge-pad,step),Text["overview"],page=="overview"))Go("overview");
             y+=step;
             Group("slots",ref slots,"install");Group("cards",ref cards,CardPages);Group("crafting",ref crafting,"order","plan");
+            Group("quantum",ref quantum,QuantumPages);
+            if(HasArena)Group("arena",ref arena,ArenaPages);
         }
         int x=edge+pad,width=Math.Max(40,screen.Width-x-pad-10),top=bar+pad;
         string attribution=Text["from"]+" "+Mod.DisplayNameClean;
         Label(attribution,screen.Width-pad-(int)(TerminalFont.Measure(attribution,scale).X),screen.Height-bar,Color.LightGray);
-        if(page is "index" or "slots" or "crafting" or "search"){
+        if(page is "index" or "slots" or "crafting" or "quantum" or "arena" or "search"){
             int yy=top;
             if(page=="search"){Label(Text["search"]+"   "+search+"|",x,yy,Color.White);yy+=step+6;}
-            string[] entries=page switch{"index"=>new[]{"overview","slots","cards","crafting"},"slots"=>new[]{"install"},"cards"=>CardPages,"crafting"=>new[]{"order","plan"},_=>new[]{"overview","install"}.Concat(CardPages).Concat(new[]{"order","plan"}).ToArray()};
+            string[] entries=page switch{"index"=>new[]{"overview","slots","cards","crafting","quantum"}.Concat(HasArena?new[]{"arena"}:Array.Empty<string>()).ToArray(),"arena"=>ArenaPages,"slots"=>new[]{"install"},"cards"=>CardPages,"quantum"=>QuantumPages,"crafting"=>new[]{"order","plan"},_=>new[]{"overview","install"}.Concat(CardPages).Concat(QuantumPages).Concat(HasArena?ArenaPages:Array.Empty<string>()).Concat(new[]{"order","plan"}).ToArray()};
             foreach(var id in entries){
                 if(page=="search" && !new[]{"","Lead","H1","P1","H2","P2","H3","P3"}.Any(k=>(Text.TryGetValue(id+k,out var value) && value.Contains(search,StringComparison.OrdinalIgnoreCase) || id=="overview" && Text.TryGetValue("grouped"+k,out var grouped) && grouped.Contains(search,StringComparison.OrdinalIgnoreCase))))continue;
                 Fill(new Rectangle(x+3,yy+step/2,3,3),Color.LightGray);
                 var box=new Rectangle(x+12,yy,width-12,step);
                 Label(Text[id],box.X,yy,accent);
                 if(box.Contains(mouse)&&Main.mouseLeft&&Main.mouseLeftRelease){
-                    Main.mouseLeftRelease=false;if(id=="slots")slots=true;if(id=="cards")cards=true;Go(id);break;
+                    Main.mouseLeftRelease=false;if(id=="arena")arena=true;if(id=="quantum")quantum=true;if(id=="slots")slots=true;if(id=="cards")cards=true;Go(id);break;
                 }
                 yy+=step;
             }
@@ -205,7 +248,7 @@ public sealed class TerminalGuide : ModSystem
         void Wrap(string s,bool heading=false){
             foreach(var paragraph in s.Split('\n')){
                 string line="";
-                foreach(Match m in Regex.Matches(paragraph,@"[A-Za-z0-9'’-]+|.")){
+                foreach(Match m in Regex.Matches(paragraph,@"(?:[0-9]+×[0-9]+|[A-Za-z0-9'’-]+|.)[，。、！？；：,.!?」）]*")){
                     if(line.Length>0 && TerminalFont.Measure(line+m.Value,heading?headingScale:scale).X>width){lines.Add((line.TrimEnd(),heading));line="";}
                     if(line.Length!=0||m.Value!=" ")line+=m.Value;
                 }
@@ -221,7 +264,9 @@ public sealed class TerminalGuide : ModSystem
                 Wrap(Text[id],true);
                 if(icon)lines.Add(("@icon/"+id,false));
                 Wrap(Text[id+"Lead"]);
-                for(int n=1;Text.ContainsKey(id+"H"+n);n++){lines.Add(("",false));Wrap(Text[id+"H"+n],true);Wrap(Text[id+"P"+n]);}
+                for(int n=1;Text.ContainsKey(id+"H"+n);n++){lines.Add(("",false));Wrap(Text[id+"H"+n],true);Wrap(Text[id+"P"+n]);
+                    if(id=="ring" && n==1)lines.Add(("@ring",false));
+                }
             }
             if(page=="cards"){
                 foreach(string card in CardPages){
@@ -230,13 +275,14 @@ public sealed class TerminalGuide : ModSystem
                     Article(card,true);
                 }
             }else{
-                Article(page);
+                Article(page,QuantumPages.Contains(page));
                 if(page=="overview"){lines.Add(("",false));Article("grouped");}
             }
             wrapKey=key;
         }
         int lineHeight=(int)Math.Ceiling(TerminalFont.Measure("Ag",headingScale).Y)+5;
-        int EndHeight((string Value,bool Heading) row)=>row.Value.StartsWith("@icon/")?54:lineHeight;
+        int cell=16*Math.Clamp(Math.Min(width,screen.Height-top-bar-12)/48,1,4);
+        int EndHeight((string Value,bool Heading) row)=>row.Value=="@ring"?cell*3+12:row.Value.StartsWith("@icon/")?54:lineHeight;
         int max=Math.Max(0,lines.Sum(EndHeight)-(screen.Height-top-bar));
         if(page=="cards"){
             int offset=0;
@@ -255,10 +301,43 @@ public sealed class TerminalGuide : ModSystem
         foreach(var row in lines){
             int height=EndHeight(row);
             if(rowY>=top && rowY+height<=screen.Height-bar){
-                if(row.Value.StartsWith("@icon/")){
-                    var icon=row.Value[6..] switch { "magnet"=>"Card", "shimmer"=>"ShimmerCard", "reforgeUpgrade"=>"ReforgeUpgradeCard", "control"=>"MasterControlCard", _=>"ReforgeCard" };
+                if(row.Value=="@ring"){
+                    TerminalSkin.BeginPixelBatch(batch);
+                    Texture2D Art(string name)=>Mod.Assets.Request<Texture2D>("Assets/Quantum/"+name,ReLogic.Content.AssetRequestMode.ImmediateLoad).Value;
+                    var frameArt=Art("quantum_ring");
+                    var chamber=Art("quantum_link");
+                    var corner=Art("quantum_ring_light_corner");
+                    var side=Art("quantum_ring_light");
+                    var lightFrame=new Rectangle(0,(int)(Main.GameUpdateCount/6%32)*16,16,16);
+                    for(int j=0;j<3;j++)
+                    for(int i=0;i<3;i++){
+                        var dest=new Rectangle(x+i*cell,rowY+6+j*cell,cell,cell);
+                        bool center=i==1 && j==1;
+                        batch.Draw(center?chamber:frameArt,dest,Color.White);
+                        if(!center)batch.Draw(i!=1 && j!=1?corner:side,dest,lightFrame,Color.White);
+                    }
+                    TerminalSkin.BeginPixelBatch(batch,SamplerState.LinearClamp);
+                }else if(row.Value.StartsWith("@icon/")){
+                    var entry=row.Value[6..];
+                    TerminalSkin.BeginPixelBatch(batch);
+                    if (QuantumPages.Contains(entry))
+                    {
+                        int type=entry switch {
+                            "singularity"=>ModContent.ItemType<Singularity>(), "pair"=>ModContent.ItemType<EntangledSingularity>(),
+                            "quantumCard"=>ModContent.ItemType<QuantumCard>(), "ring"=>ModContent.ItemType<QuantumRing>(),
+                            _=>ModContent.ItemType<QuantumLinkChamber>()
+                        };
+                        Main.instance.LoadItem(type);
+                        Main.GetItemDrawFrame(type,out var tex,out var frame);
+                        batch.Draw(tex,new Rectangle(x,rowY,48,48),frame,Color.White);
+                    }
+                    else
+                    {
+                    var icon=entry switch { "magnet"=>"Card", "shimmer"=>"ShimmerCard", "reforgeUpgrade"=>"ReforgeUpgradeCard", "control"=>"MasterControlCard", _=>"ReforgeCard" };
                     var art=Mod.Assets.Request<Texture2D>("Assets/Magnet/"+icon).Value;
                     batch.Draw(art,new Rectangle(x,rowY,48,48),Color.White);
+                    }
+                    TerminalSkin.BeginPixelBatch(batch,SamplerState.LinearClamp);
                 }else{
                     TerminalFont.Draw(batch,row.Value,new Vector2(x,rowY),row.Heading?Color.White:new Color(232,232,232),row.Heading?headingScale:scale);
                     if(row.Heading)Fill(new Rectangle(x,rowY+lineHeight-3,(int)(TerminalFont.Measure(row.Value,headingScale).X),1),Color.Gray);

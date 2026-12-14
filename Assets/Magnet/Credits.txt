@@ -1,3 +1,4 @@
+Quantum Card: original quantum_bridge_card.png from AE2WTLib 19.5.1, drawn at 2x inventory scale.
 Magnet Card art, magnet glyph and upgrade dock: AE2WTLib 19.5.1 (mari_023 and Ridanisaurus)
 https://github.com/Mari023/AE2WirelessTerminalLibrary
 Reforge Card: custom iron-anvil artwork supplied as the reference for this revision.

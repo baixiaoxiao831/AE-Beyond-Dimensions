@@ -15,11 +15,20 @@ public sealed class TerminalStorage : ModPlayer
 {
     internal bool Unlocked { get; private set; }
     internal void Unlock() => Unlocked = true;
+    [JITWhenModsEnabled("SubworldLibrary")]
+    private static bool InSubworld() => SubworldLibrary.SubworldSystem.AnyActive();
+    internal static string AccessHint()
+    {
+        if (ModLoader.HasMod("SubworldLibrary") && InSubworld())
+            return Terraria.Localization.Language.GetTextValue(Main.LocalPlayer.GetModPlayer<TerminalMagnet>().TerminalPair == Guid.Empty
+                ? "Mods.AEBeyondDimensions.OtherDimension" : "Mods.AEBeyondDimensions.OtherDimensionOffline");
+        return TerminalText.Get("制作并放置 ME 控制器，右键激活后解锁终端。");
+    }
     internal bool CanAccess(bool notify)
     {
         if(Main.netMode==NetmodeID.MultiplayerClient)return TeamClient.Open;
         if (Unlocked && SingleTerminal.Selected) return true;
-        if (notify && Local) Main.NewText(TerminalText.Get("制作并放置 ME 控制器，右键激活后解锁终端。"));
+        if (notify && Local) Main.NewText(AccessHint());
         return false;
     }
     private const int BlockSize = 54;

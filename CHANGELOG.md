@@ -1,5 +1,25 @@
 # AE: Beyond Dimensions · 更新日志 / Changelog
 
+## AE 0.1.61
+
+### 简体中文
+
+- 新增战斗维度。安装并启用 [Subworld Library](https://steamcommunity.com/sharedfiles/filedetails/?id=2785100219) 后，击败血肉墙即可在秘银砧或山铜砧旁用 8 个秘银锭或山铜锭、5 颗坠落之星和 10 个玻璃制作传送器。
+- 可自选发光平台，双击间距数字可输入 4 至 256 格。只换平台会保留缺口，调整间距会重新铺设。进入维度后，右键传送器可切换原版或模组群落、调整昼夜或返回主世界。
+- 新增量子环与量子卡。将奇点和暗黑碎块放在爆炸中心 8 格内，可合成一对同频道的量子纠缠奇点。装好量子卡后，将两颗奇点分别放入终端和量子环中心。
+- 配对后可用终端快捷键跨维度存取主世界仓库。联机时请保持同一队伍，取物前留一个背包空位。合成和重铸仍需返回主世界。
+- 指南新增战斗维度、量子网络和量子环搭建图。悬停物品并长按 G，可在物品提示中查看进度并打开对应条目。
+- 磁卡可取消全部拾取选项，恢复普通拾取。高级卡每次合成由 4 张调整为 1 张。
+
+### English
+
+- Added the Battle Dimension. With [Subworld Library](https://steamcommunity.com/sharedfiles/filedetails/?id=2785100219) enabled, defeat the Wall of Flesh and craft the teleporter at a Mythril or Orichalcum Anvil using 8 Mythril or Orichalcum Bars, 5 Fallen Stars and 10 Glass.
+- Choose a glowing platform and double-click the spacing to enter 4–256 tiles. Changing only the platform type preserves gaps. Changing the spacing rebuilds the platforms. Right-click the teleporter inside the dimension to select vanilla or modded biomes, change the time of day or return home.
+- Added Quantum Rings and Quantum Cards. Place a Singularity and a Dark Shard within 8 tiles of an explosion’s center to create a matched pair of Quantum Entangled Singularities. Install a Quantum Card, then put one singularity in the terminal and the other in the center of the ring.
+- Use the terminal hotkey to access main-world storage across dimensions. In multiplayer, stay on the same team and leave an inventory slot free for withdrawals. Return to the main world to craft or reforge.
+- Added guide entries for the Battle Dimension and quantum network, including a ring assembly diagram. Hover over a supported item and hold G to see progress in its tooltip and open its guide entry.
+- Clear all Magnet Card pickup options to restore normal pickup. Advanced Cards now yield 1 per craft, down from 4.
+
 ## AE 0.1.42
 
 ### 简体中文

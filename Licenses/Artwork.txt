@@ -8,7 +8,7 @@ and rearranging GUI elements for the Terraria terminal.
 
 AE2 Wireless Terminal Library, textures (c) 2021 Ridanisaurus Rid, based on the AE2 textures above.
 https://github.com/Mari023/AE2WirelessTerminalLibrary#license
-The magnet card, magnet glyph and shortened upgrade dock incorporate artwork from this project.
+The Quantum Bridge Card, magnet card, magnet glyph and shortened upgrade dock incorporate artwork from this project.
 
 The above artwork and adaptations are provided under Creative Commons
 Attribution-NonCommercial-ShareAlike 3.0 Unported.

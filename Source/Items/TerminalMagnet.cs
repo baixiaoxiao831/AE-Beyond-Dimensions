@@ -73,12 +73,33 @@ public sealed class ShimmerCard : ModItem
 public sealed class TerminalMagnet : ModPlayer
 {
     private Item[] cards = Array.Empty<Item>();
-    private int dockPage;
+    private Item[] quantum = [new(),new()];
+    internal bool RemoteQuantumCard;
+    private bool sentCard;
+    internal Guid RemotePair;
+    private Guid sentPair;
+    internal bool HasQuantumCard => Main.netMode==NetmodeID.Server ? RemoteQuantumCard : quantum[0].ModItem is QuantumCard;
+    internal Guid TerminalPair => HasQuantumCard && quantum[1].ModItem is EntangledSingularity e ? e.Pair : Guid.Empty;
+    public override void OnEnterWorld() { sentCard=!HasQuantumCard; SyncCard(); }
+    public override void PostUpdate() => SyncCard();
+    public override void PlayerDisconnect() { RemoteQuantumCard=false; RemotePair=Guid.Empty; }
+    private void SyncCard()
+    {
+        if(Main.netMode!=NetmodeID.MultiplayerClient || Player!=Main.LocalPlayer || (sentCard==HasQuantumCard && sentPair==TerminalPair))return;
+        var packet=TeamNetwork.Packet(TeamOp.Quantum,0);
+        packet.Write(sentCard=HasQuantumCard);
+        packet.Write((sentPair=TerminalPair).ToByteArray());
+        packet.Send();
+    }
+
+
     internal bool ControlAvailable => ModLoader.HasMod("ImproveGame") &&
         (!ModContent.GetInstance<TerminalCardConfig>().RequireUpgradeCard || Array.Exists(cards,c=>c.ModItem is MasterControlCard));
     internal bool MagnetEnabled { get; set; }
-    internal enum PickupMode { Overflow, Direct, Matching }
-    internal PickupMode Route { get; set; }
+    internal enum PickupMode { Overflow, Direct, Matching, None }
+    internal PickupMode Route { get; private set; }
+    internal bool RoutesPickups => Route != PickupMode.None && Available;
+    internal void ToggleRoute(PickupMode selected) => Route = Route == selected ? PickupMode.None : selected;
     private bool Installed => Array.Exists(cards,c=>c.ModItem is MagnetCard);
     internal bool Available => !ModContent.GetInstance<TerminalCardConfig>().RequireUpgradeCard || Installed;
     internal bool ShimmerAvailable => !ModContent.GetInstance<TerminalCardConfig>().RequireUpgradeCard || Array.Exists(cards,c=>c.ModItem is ShimmerCard);
@@ -89,13 +110,16 @@ public sealed class TerminalMagnet : ModPlayer
     public override void Initialize()
     {
         cards = new Item[] { new(), new(), new(), new() };
-        dockPage=0;
+        quantum=[new(),new()];
+        RemoteQuantumCard=sentCard=false;RemotePair=sentPair=Guid.Empty;
+
         MagnetEnabled = false;
         Route = PickupMode.Overflow;
     }
 
     public override void SaveData(TagCompound tag)
     {
+        for(int i=0;i<2;i++) if(!quantum[i].IsAir) tag["quantum"+i]=ItemIO.Save(quantum[i]);
         tag["magnetEnabled"] = MagnetEnabled;
         tag["pickupRoute"] = (int)Route;
         for (int i=0; i<cards.Length; i++)
@@ -104,6 +128,7 @@ public sealed class TerminalMagnet : ModPlayer
 
     public override void LoadData(TagCompound tag)
     {
+        for(int i=0;i<2;i++) quantum[i]=tag.TryGet("quantum"+i,out TagCompound data)?ItemIO.Load(data):new Item();
         int previous = tag.GetInt("magnetMode");
         MagnetEnabled = tag.ContainsKey("magnetEnabled") ? tag.GetBool("magnetEnabled") : previous is 1 or 2;
         bool wasDirect = tag.ContainsKey("directPickup") ? tag.GetBool("directPickup") : previous is 2 or 3;
@@ -113,6 +138,56 @@ public sealed class TerminalMagnet : ModPlayer
             if (tag.TryGet("upgrade" + i,out TagCompound item)) cards[i] = ItemIO.Load(item);
     }
 
+    private void DrawQuantumSlot(SpriteBatch batch, Rectangle slot,int index)
+    {
+        var item=quantum[index];
+        if(item.IsAir)
+        {
+            var art=Mod.Assets.Request<Texture2D>(index==0?"Assets/Magnet/QuantumCardItem":"Assets/Quantum/EntangledItem").Value;
+            batch.Draw(art,slot,index==0?art.Bounds:new Rectangle(0,0,32,32),Color.White*.42f);
+        }
+        else Terraria.UI.ItemSlot.DrawItemIcon(item,Terraria.UI.ItemSlot.Context.ChestItem,batch,slot.Center.ToVector2(),slot.Width/32f,32,Color.White);
+        if(index==1 && !item.IsAir)
+        {
+            var bar=new Rectangle(slot.Left,slot.Bottom-2,slot.Width,2);
+            batch.Draw(Terraria.GameContent.TextureAssets.MagicPixel.Value,bar,
+                QuantumLinks.Linked(TerminalPair)?Color.Cyan:Color.Orange);
+        }
+        if(Terraria.GameInput.PlayerInput.IgnoreMouseInterface || !slot.Contains(Main.MouseScreen.ToPoint()))return;
+        Player.mouseInterface=true;
+        if(item.IsAir) TerminalTooltip.Show(QuantumLinks.Text(index==0?"CardSlot":"PairSlot"),QuantumLinks.Text(index==0?"NeedCard":"Insert"));
+        else if(index==1) TerminalTooltip.ShowItem(item,context:QuantumLinks.Text(QuantumLinks.Linked(TerminalPair)?"Matched":"Waiting",QuantumLinks.Channel(TerminalPair)));
+        else TerminalTooltip.ShowItem(item);
+        if(!Main.mouseLeft || !Main.mouseLeftRelease)return;
+        Main.mouseLeftRelease=false;
+        if(ExchangeQuantum(index)) TerminalSounds.PlayClick();
+    }
+
+    internal bool ExchangeQuantum(int index)
+    {
+        if((uint)index>=2) return false;
+        if(SingleTerminal.Remote || TeamClient.Remote) { Main.NewText(QuantumLinks.Text("ReturnFirst")); return false; }
+        if(Main.mouseItem.IsAir)
+        {
+            if(quantum[index].IsAir)return false;
+            if(index==0 && !quantum[1].IsAir) { Main.NewText(QuantumLinks.Text("RemoveFirst"));return false; }
+            Main.mouseItem=quantum[index];
+            quantum[index]=new Item();
+            TerminalCursor.RememberSlot(quantum,index,canReturn:()=> index==0 ? quantum[0].IsAir : HasQuantumCard && quantum[1].IsAir && Main.mouseItem.stack==1);
+        }
+        else
+        {
+            if(!quantum[index].IsAir)return false;
+            if(index==0 && Main.mouseItem.ModItem is not QuantumCard) { Main.NewText(QuantumLinks.Text("NeedCard")); return false; }
+            if(index==1 && (!HasQuantumCard || Main.mouseItem.ModItem is not EntangledSingularity key || key.Pair==Guid.Empty))return false;
+            quantum[index]=Main.mouseItem.Clone();
+            quantum[index].stack=1;
+            if(--Main.mouseItem.stack<=0) { Main.mouseItem=new Item(); TerminalCursor.Clear(); }
+        }
+        SyncCard();
+        return true;
+    }
+
     internal void DrawDock(SpriteBatch batch, Vector2 position, float scale)
     {
         var assets = Mod.Assets;
@@ -120,28 +195,20 @@ public sealed class TerminalMagnet : ModPlayer
         // Keep both end caps at their original size and repeat the 18 px slot row.
         void Strip(int sourceY,int height,int destY) => batch.Draw(dock,position+new Vector2(0,destY*scale),
             new Rectangle(0,sourceY,dock.Width,height),Color.White,0,Vector2.Zero,scale,SpriteEffects.None,0);
-        const int pageSize=4;
-        int visible=Math.Min(pageSize,cards.Length);
-        if (cards.Length>pageSize) {
-            int last=(cards.Length-1)/pageSize;
-            var area=new Rectangle((int)position.X,(int)position.Y,(int)((dock.Width+7)*scale),(int)((12+18*visible)*scale));
-            if (area.Contains(Main.MouseScreen.ToPoint()) && !Terraria.GameInput.PlayerInput.IgnoreMouseInterface) {
-                Terraria.GameInput.PlayerInput.LockVanillaMouseScroll("AE upgrade slots");
-                dockPage=Math.Clamp(dockPage-Math.Sign(Terraria.GameInput.PlayerInput.ScrollWheelDeltaForUI),0,last);
-                Player.mouseInterface=true;
-            }
-            var track=new Rectangle((int)(position.X+dock.Width*scale),area.Top,Math.Max(7,(int)(7*scale)),area.Height);
-            TerminalScroll.Draw(batch,track,scale,(float)dockPage/last,true);
-        }
+        int visible=cards.Length+(HasQuantumCard || !quantum[1].IsAir ? 2 : 1);
         Strip(0,24,0);
         for (int i=1;i<visible-1;i++) Strip(6,18,6+18*i);
         Strip(24,dock.Height-24,6+18*(visible-1));
         for (int row=0;row<visible;row++)
         {
-            int i=dockPage*pageSize+row;
-            if(i>=cards.Length) break;
+            int i=row;
             int size = (int)Math.Round(16*scale);
             var slot = new Rectangle((int)Math.Round(position.X+5*scale),(int)Math.Round(position.Y+(6+row*18)*scale),size,size);
+            if(i>=cards.Length)
+            {
+                DrawQuantumSlot(batch,slot,i-cards.Length);
+                continue;
+            }
             var card = cards[i];
             if (card.IsAir)
                 batch.Draw(assets.Request<Texture2D>("Assets/Magnet/Ghost").Value,slot,Color.White);
@@ -184,7 +251,7 @@ public sealed class MagnetPickup : GlobalItem
     {
         if (!Local(player) || item.IsAir || ItemID.Sets.IsAPickup[item.type]) return false;
         var magnet = player.GetModPlayer<TerminalMagnet>();
-        return magnet.Available && (magnet.Route != TerminalMagnet.PickupMode.Matching ||
+        return magnet.RoutesPickups && (magnet.Route != TerminalMagnet.PickupMode.Matching ||
             player.GetModPlayer<TerminalStorage>().MatchesQuickStack(item));
     }
 

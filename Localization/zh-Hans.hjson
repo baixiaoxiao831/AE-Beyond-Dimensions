@@ -13,7 +13,86 @@ Mods: {
 			Halo: 通量环 10×10
 		}
 
+		Subworlds.ArenaWorld.DisplayName: 战斗维度
+
+		Arena: {
+			Title: 战斗维度
+			Setup: 战斗维度设置
+			Environment: 战斗维度环境
+			Biome: 生物群落
+			VanillaTab: 原版环境
+			ModTab: 模组环境
+			AllMods: 全部模组
+			SearchBiomes: 搜索群落名称或内部名
+			NoBiomes: 未找到匹配的群落
+			Active: 已生效
+			ModBiomeHint: 会触发模组环境效果，地形和事件条件仍需满足
+			Subregion: 同时启用子区域「{0}」，以满足模组的群落判定
+			Natural: 自然
+			Hallow: 神圣
+			Corruption: 腐化
+			Crimson: 猩红
+			Jungle: 丛林
+			Snow: 雪原
+			Desert: 沙漠
+			Mushroom: 发光蘑菇
+			Underworld: 地狱
+			Dungeon: 地牢
+			UnderworldHint: 模拟地狱环境，实际深度和液体保持不变
+			DungeonHint: 模拟地牢环境，实际深度和砖墙保持不变
+			Platform: "平台： "
+			DefaultPlatform: 维度光桥
+			PlatformHint: 自动铺设的平台会发光，拆除不掉落
+			EditSpacing: 双击输入 4–256 格，回车确认，Esc 取消
+			Spacing: 平台间距
+			Tiles: "{0} 格"
+			Time: 昼夜
+			Day: 白天
+			Night: 夜晚
+			Save: 保存
+			Enter: 保存并进入
+			Apply: 应用
+			Return: 返回主世界
+			Cancel: 取消
+			MainOnly: 请从主世界进入战斗维度。
+			Saved: 平台设置已保存。
+			Applied: 环境与昼夜设置已应用。
+			Shared: 全员共用，维度重载后生效
+			SharedEnvironment: 对场内所有玩家立即生效
+			Changed: 其他玩家更改了设置，请重新打开传送器。
+		}
+
+		Quantum: {
+			Remove: 频道 {0} · Shift＋右键取回奇点
+			Install: 手持量子纠缠奇点，右键结构中心安装
+			Center: 请右键完整结构的中心
+			NeedCard: 请先将量子卡放入终端下方的专用卡槽
+			Duplicate: 该频道已有量子环，请将另一颗装入终端
+			LargeItem: 此物品的数据过大，请返回主世界存取。
+			StorageOnly: 跨维度终端当前支持仓库存取，请返回主世界使用其他功能。
+			BagFull: 请留出一个背包空位后重新打开终端领取物品。
+			ReturnFirst: 请返回主世界后再更换量子卡或纠缠奇点。
+			Matched: 频道 {0} · 已与量子环配对
+			Removed: 已取回频道 {0} 的奇点
+			Installed: 频道 {0} · 已装入量子环
+			CardSlot: 量子卡槽
+			PairSlot: 终端奇点槽
+			Insert: 放入一颗量子纠缠奇点，另一颗装入量子环
+			Waiting: 频道 {0} · 本世界未找到配对的量子环
+			RemoveFirst: 请先取出终端里的量子纠缠奇点
+		}
+
+		OtherDimension: 跨维度访问终端需要在主世界配对量子环。
+		OtherDimensionOffline: 未连接主世界仓库。请在主世界检查量子环频道并激活 ME 控制器。
+		QuantumChannel: 量子频道：{0}
+
 		Tiles: {
+			LargeQuantumRingTile.MapEntry: 量子环框架
+			LargeQuantumLinkTile.MapEntry: 量子链接仓
+			QuantumRingTile.MapEntry: 量子环框架
+			QuantumLinkTile.MapEntry: 量子链接仓
+			ArenaTeleporterTile.MapEntry: 战斗维度传送器
+			ArenaPlatformTile.MapEntry: 维度光桥
 			TowerControllerTile.MapEntry: ME 控制器 · 信号塔（6×12）
 			BridgeControllerTile.MapEntry: ME 控制器 · 中继桥（14×6）
 			HaloControllerTile.MapEntry: ME 控制器 · 通量环（10×10）
@@ -23,6 +102,40 @@ Mods: {
 		}
 
 		Items: {
+			QuantumCard: {
+				DisplayName: 量子卡
+				Tooltip: 装入终端下方的专用卡槽，解锁终端和量子环的奇点安装
+			}
+
+			QuantumRing: {
+				DisplayName: 量子环框架
+				Tooltip: 围绕量子链接仓摆成占地 6×6 格的量子环
+			}
+
+			QuantumLinkChamber: {
+				DisplayName: 量子链接仓
+				Tooltip: 放在量子环中心，用于安装量子纠缠奇点
+			}
+
+			Singularity: {
+				DisplayName: 奇点
+				Tooltip: ""
+			}
+
+			EntangledSingularity: {
+				DisplayName: 量子纠缠奇点
+				Tooltip: 装好量子卡后，一颗放入终端，另一颗手持右键装入量子环中心
+			}
+
+			ArenaTeleporterItem: {
+				DisplayName: 战斗维度传送器
+				Tooltip:
+					'''
+					右键进入战斗维度，按住 Shift 右键选择平台和调整间距
+					在战斗维度内右键传送器可切换环境、昼夜或返回主世界
+					'''
+			}
+
 			MEControllerItem: {
 				DisplayName: ME 控制器
 				Tooltip: 放置后右键激活，永久解锁当前角色的终端

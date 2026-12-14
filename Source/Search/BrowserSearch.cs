@@ -108,6 +108,9 @@ internal static class BrowserSearch
     private static SearchIndex MakeForms(string name)
     {
         string clean = Normalize(name);
+        string literal = string.Concat(Words.Matches(clean).Select(m => m.Value));
+        if (Terraria.Localization.Language.ActiveCulture.CultureInfo.TwoLetterISOLanguageName != "zh")
+            return new SearchIndex([literal], []);
         var full = new StringBuilder();
         var initials = new StringBuilder();
         var parts = new List<string>();
@@ -142,6 +145,6 @@ internal static class BrowserSearch
             if (readings.TryGetValue(scalar.Value, out string readingForCharacter)) Add(readingForCharacter);
         }
         string pinyin = full.ToString();
-        return new SearchIndex([string.Concat(Words.Matches(clean).Select(m => m.Value)), pinyin, pinyin.Replace('v', 'u'), initials.ToString()], parts.ToArray());
+        return new SearchIndex([literal, pinyin, pinyin.Replace('v', 'u'), initials.ToString()], parts.ToArray());
     }
 }

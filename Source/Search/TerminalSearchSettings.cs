@@ -117,9 +117,9 @@ public sealed class TerminalSearchSettings : ModPlayer
             Option(18,148,TerminalText.Get("背包优先，剩余物品存入终端"),magnet.Route == TerminalMagnet.PickupMode.Overflow,true,true);
             Option(18,180,TerminalText.Get("拾取同类物品时直接存入终端"),magnet.Route == TerminalMagnet.PickupMode.Matching,true,true);
             if (Pressed(Box(14,42,365,34))) magnet.MagnetEnabled = !magnet.MagnetEnabled;
-            if (Pressed(Box(14,114,365,32))) magnet.Route = TerminalMagnet.PickupMode.Direct;
-            if (Pressed(Box(14,146,365,32))) magnet.Route = TerminalMagnet.PickupMode.Overflow;
-            if (Pressed(Box(14,178,365,32))) magnet.Route = TerminalMagnet.PickupMode.Matching;
+            if (Pressed(Box(14,114,365,32))) magnet.ToggleRoute(TerminalMagnet.PickupMode.Direct);
+            if (Pressed(Box(14,146,365,32))) magnet.ToggleRoute(TerminalMagnet.PickupMode.Overflow);
+            if (Pressed(Box(14,178,365,32))) magnet.ToggleRoute(TerminalMagnet.PickupMode.Matching);
             Option(18,216,TerminalText.Get("宝箱强夺全部时存入终端"),LootChestToTerminal,false,true);
             if (Pressed(Box(14,212,370,32))) LootChestToTerminal=!LootChestToTerminal;
             return !Pressed(back);

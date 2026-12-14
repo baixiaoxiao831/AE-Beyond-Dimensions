@@ -35,7 +35,7 @@ public sealed class TerminalCardRecipes : ModSystem
         if (ModLoader.HasMod("ImproveGame"))
             Recipe.Create(ModContent.ItemType<MasterControlCard>()).AddIngredient<AdvancedCard>()
                 .AddIngredient(ItemID.Wire,5).AddTile(TileID.Anvils).Register();
-        Recipe.Create(ModContent.ItemType<AdvancedCard>(), 4)
+        Recipe.Create(ModContent.ItemType<AdvancedCard>())
             .AddRecipeGroup(RecipeGroupID.IronBar, 3).AddIngredient(ItemID.Glass, 3)
             .AddIngredient(ItemID.Diamond).AddTile(TileID.Anvils).Register();
         Recipe.Create(ModContent.ItemType<MagnetCard>())
