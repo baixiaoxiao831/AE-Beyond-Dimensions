@@ -127,7 +127,10 @@ public sealed class TerminalOrders : ModPlayer
         if (checkDelay>0) { checkDelay--; return; }
         checkDelay=59;
         foreach(var (ticket,order) in pending.Where(p=>p.Value.Waiting && !p.Value.Paused).OrderBy(p=>p.Value.Sequence).ToArray())
-            if(pending.ContainsKey(ticket))CheckWaiting(ticket,order);
+            if(pending.ContainsKey(ticket)){
+                CheckWaiting(ticket,order);
+                if(pending.TryGetValue(ticket,out var next) && next.Quantity<order.Quantity)break;
+            }
     }
 
     private void CheckWaiting(string ticket,Pending order)
@@ -352,17 +355,34 @@ public sealed class TerminalOrders : ModPlayer
             .Select(p => (p.Key,p.Value.RecipeKey,p.Value.ResultKey,p.Value.Quantity)).ToArray();
     }
 
-    internal bool Complete(Mod mod,string ticket,Item[] outputs,int stationOutput=0)
+    internal static MaterialStatus[] Remaining(MaterialStatus[] rows,Dictionary<int,int> used) =>
+        rows.Select(r=>r with { Available=Math.Max(0,r.Available-used.GetValueOrDefault(r.Type)) }).ToArray();
+
+    internal bool Complete(Mod mod,string ticket,Item[] outputs,int stationOutput=0,int portion=0,
+        MaterialStatus[] rows=null,Dictionary<int,int> used=null)
     {
         if (!Owns(mod,ticket,out var order) || outputs.Length == 0 ||
             outputs.Any(i => i == null || i.IsAir || !ValidType(i.type))) return false;
         long count=outputs.Where(i => ResultKey(i.type)==order.ResultKey).Sum(i => (long)i.stack);
-        if (count < order.Quantity) return false;
+        if(portion==0)portion=order.Quantity;
+        if (count<portion || portion<=0 || portion>order.Quantity) return false;
+        bool partial=portion<order.Quantity;
+        if(partial && (mod!=Mod || rows==null || used==null))return false;
         // Prevent a second delivery from a reentrant item hook. The ticket remains
         // retryable if cloning/validation fails before the storage transaction commits.
         if (!delivering.Add(ticket)) return false;
         try {
             if (!Player.GetModPlayer<TerminalStorage>().ReceiveOutputs(outputs,stationOutput,order.ToBag)) return false;
+            if(partial){
+                if(!order.Waiting)routes[ticket]=new(Route);
+                pending[ticket]=order with { Quantity=order.Quantity-portion, Waiting=true };
+                detail[ticket]=Remaining(rows!,used!);
+                shortages.Remove(ticket);
+                groupedBookmarks=null;bookmarkGoals=null;pendingStockPreview=null;
+                checkDelay=0;
+                if(viewedTicket==ticket)Status=TerminalText.Get("分批合成中");
+                return true;
+            }
             RemovePending(ticket);
             if (viewedTicket==ticket) Status=order.ToBag ? TerminalText.Get("产物已交付") : TerminalText.Get("产物已入库");
             return true;

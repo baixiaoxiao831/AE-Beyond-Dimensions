@@ -123,8 +123,13 @@ internal sealed class InstantCraft : ModSystem
         internal List<Step> Steps=new();
         internal List<Node> Tree=new();
         internal bool Blocked;
-        internal Plan Copy()=>new(){Used=new(Used),Made=new(Made),Extra=new(Extra),Missing=new(Missing),Steps=new(Steps),Tree=new(Tree),Blocked=Blocked};
-        internal long Cost=>Missing.Values.Sum(n=>(long)n)+(Blocked?1L<<40:0);
+        internal int Cycles;
+        internal bool Oversized;
+        internal long Runs;
+        internal bool BetterThan(Plan other) => other==null ||
+            (Blocked,Cycles,Cost,Steps.Count,Runs).CompareTo((other.Blocked,other.Cycles,other.Cost,other.Steps.Count,other.Runs))<0;
+        internal Plan Copy()=>new(){Used=new(Used),Made=new(Made),Extra=new(Extra),Missing=new(Missing),Steps=new(Steps),Tree=new(Tree),Blocked=Blocked,Cycles=Cycles,Runs=Runs};
+        internal long Cost=>Oversized?long.MaxValue:Missing.Values.Sum(n=>(long)n)+(Blocked?1L<<40:0);
     }
     private static void Add(Dictionary<int,int> dict,int id,int n)
     { if(n!=0) dict[id]=checked(dict.GetValueOrDefault(id)+n); }
@@ -158,52 +163,89 @@ internal sealed class InstantCraft : ModSystem
         {
             int node=start.Tree.Count;
             start.Tree.Add(new(type,count,parent,false));
-            if (!(candidates??recipes).TryGetValue(type,out var options) || !path.Add(type)) {
+            bool cycle=path.Contains(type);
+            if (cycle || !(candidates??recipes).TryGetValue(type,out var options) || path.Count>=100 || trials>=20000) {
+                if(cycle)start.Cycles++;
                 start.Tree[node]=start.Tree[node] with { Missing=true };
                 Add(start.Missing,type,count);return start;
             }
+            path.Add(type);
             try {
                 if(route!=null && route.TryGetValue(TerminalOrders.ResultKey(type),out var chosenRecipe) && options.FirstOrDefault(r=>RecipeKey(r)==chosenRecipe) is Recipe pinned)options=new[]{pinned};
-                Plan best=null;
-                foreach(var recipe in options.OrderByDescending(Available)) {
-                    if (++trials>20000 || path.Count>100) break;
-                    var p=options.Length==1?start:start.Copy();
-                    p.Tree[node]=p.Tree[node] with {Recipe=recipe};
-                    if (!Available(recipe)){p.Blocked=true;p.Tree[node]=p.Tree[node] with {Missing=true};}
-                    int batches=1+(count-1)/recipe.createItem.stack;
-                    var choices=new List<int[]>();
-                    foreach(var ingredient in recipe.requiredItem) {
-                        int id=ingredient.type,left=checked(batches*ingredient.stack);
-                        var ids=catalogIngredients[recipe][choices.Count];
-                        if(ids.Length>1 && route!=null && route.TryGetValue(RecipeKey(recipe)+"/"+choices.Count,out var material)){
-                            int pinnedType=TerminalOrders.ResolveResultType(material);
-                            if(ids.Contains(pinnedType))ids=new[]{pinnedType};
+                // Try recipes covered by stock before descending into conversion chains.
+                int Shortages(Recipe recipe) {
+                    int missing=0;
+                    long batches=1+(count-1)/recipe.createItem.stack;
+                    var groups=catalogIngredients[recipe];
+                    for(int i=0;i<groups.Length;i++){
+                        long need=batches*recipe.requiredItem[i].stack;
+                        foreach(int alt in groups[i]){
+                            need-=Free(start,alt)+(long)start.Extra.GetValueOrDefault(alt);
+                            if(need<=0)break;
                         }
-                        var selected=new List<int>();
-                        foreach(int alt in ids.Distinct()) {
-                            int got=Take(p,alt,left);
-                            if(got>0){selected.Add(alt);selected.Add(got);left-=got;p.Tree.Add(new(alt,got,node,false));}
-                            if(left==0)break;
-                        }
-                        if(left>0) {
-                            Plan sub=null;int chosen=id;
-                            foreach(int alt in ids.Distinct()){
-                                var candidate=Make(alt,left,ids.Length==1?p:p.Copy(),path,node);
-                                if(sub==null || candidate.Cost<sub.Cost){sub=candidate;chosen=alt;}
-                                if(sub.Cost==p.Cost || trials>20000)break;
-                            }
-                            p=sub;selected.Add(chosen);selected.Add(left);
-                            if(p.Missing.GetValueOrDefault(chosen)==0)Add(p.Made,chosen,left);
-                        }
-                        choices.Add(selected.ToArray());
+                        if(need>0)missing++;
                     }
-                    Add(p.Extra,type,checked(batches*recipe.createItem.stack)-count);
-                    p.Steps.Add(new(recipe,batches,choices.ToArray()));
-                    if(best==null || p.Cost<best.Cost)best=p;
-                    if(best.Cost==start.Cost)break;
+                    return missing;
+                }
+                Plan best=null;
+                int initialSteps=start.Steps.Count;
+                long initialCost=start.Cost;
+                IEnumerable<Recipe> ranked=options.Length==1?options:options.OrderByDescending(Available)
+                    .ThenBy(Shortages).ThenBy(r=>1+(count-1)/r.createItem.stack);
+                foreach(var recipe in ranked) {
+                    if (++trials>20000) break;
+                    int batches=1+(count-1)/recipe.createItem.stack;
+                    if((long)batches*recipe.createItem.stack>int.MaxValue ||
+                        recipe.requiredItem.Any(i=>(long)batches*i.stack>int.MaxValue))continue;
+                    try {
+                        var p=options.Length==1?start:start.Copy();
+                        p.Tree[node]=p.Tree[node] with {Recipe=recipe};
+                        if (!Available(recipe)){p.Blocked=true;p.Tree[node]=p.Tree[node] with {Missing=true};}
+                        var choices=new List<int[]>();
+                        foreach(var ingredient in recipe.requiredItem) {
+                            int id=ingredient.type,left=checked(batches*ingredient.stack);
+                            var ids=catalogIngredients[recipe][choices.Count];
+                            if(ids.Length>1 && route!=null && route.TryGetValue(RecipeKey(recipe)+"/"+choices.Count,out var material)){
+                                int pinnedType=TerminalOrders.ResolveResultType(material);
+                                if(ids.Contains(pinnedType))ids=new[]{pinnedType};
+                            }
+                            var selected=new List<int>();
+                            foreach(int alt in ids.Distinct()) {
+                                int got=Take(p,alt,left);
+                                if(got>0){selected.Add(alt);selected.Add(got);left-=got;p.Tree.Add(new(alt,got,node,false));}
+                                if(left==0)break;
+                            }
+                            if(left>0) {
+                                Plan sub=null;int chosen=id;
+                                foreach(int alt in ids.Distinct()){
+                                    Plan candidate;
+                                    try { candidate=Make(alt,left,ids.Length==1?p:p.Copy(),path,node); }
+                                    catch(OverflowException) when(ids.Length>1) { continue; }
+                                    if(candidate.Oversized)continue;
+                                    if(candidate.BetterThan(sub)){sub=candidate;chosen=alt;}
+                                    if(ids.Length==1 || trials>=20000 ||
+                                        (sub.Cost==p.Cost && sub.Steps.Count==p.Steps.Count+1 && sub.Runs==p.Runs+1))break;
+                                }
+                                if(sub==null){p.Oversized=true;break;}
+                                p=sub;selected.Add(chosen);selected.Add(left);
+                                if(p.Missing.GetValueOrDefault(chosen)==0)Add(p.Made,chosen,left);
+                            }
+                            choices.Add(selected.ToArray());
+                        }
+                        if(p.Oversized)continue;
+                        Add(p.Extra,type,checked(batches*recipe.createItem.stack)-count);
+                        p.Steps.Add(new(recipe,batches,choices.ToArray()));
+                        p.Runs+=batches;
+                        if(p.BetterThan(best))best=p;
+                        if(best.Cost==initialCost && best.Steps.Count==initialSteps+1)break;
+                    } catch(OverflowException) when(options.Length>1) {
+                        // An oversized conversion chain must not invalidate its siblings.
+                    }
                 }
                 if(best!=null)return best;
-                Add(start.Missing,type,count);return start;
+                if(trials<20000)start.Oversized=true;
+                else Add(start.Missing,type,count);
+                return start;
             } finally {path.Remove(type);}
         }
     }
@@ -253,7 +295,9 @@ internal sealed class InstantCraft : ModSystem
                 var timer=System.Diagnostics.Stopwatch.StartNew();
                 while(next<types.Length){
                     int type=types[next++];
-                    var plan=new Planner(player,type,counts:counts,candidates:candidates).Build(type,1);
+                    Plan plan;
+                    try { plan=new Planner(player,type,counts:counts,candidates:candidates).Build(type,1); }
+                    catch(OverflowException){ continue; }
                     if(plan.Cost==0 && plan.Steps.Count>0){
                         results.Add(type);
                         benchRecipes[type]=plan.Steps[^1].Recipe.RecipeIndex;
@@ -269,7 +313,7 @@ internal sealed class InstantCraft : ModSystem
     {
         return player.GetModPlayer<TerminalWorkArea>().WithStations(() => {
             var plan = new Planner(player, type).BuildMaterial(type, missing, parentType);
-            return !plan.Blocked && plan.Missing.Count == 0;
+            return plan.Cost==0;
         });
     }
 
@@ -278,6 +322,11 @@ internal sealed class InstantCraft : ModSystem
         int type=int.Parse(key);
         var orders=p.GetModPlayer<TerminalOrders>();
         var plan=new Planner(p,type,orders.Route,orders.ReservedBefore(long.MaxValue)).Build(type,count);
+        if(plan.Oversized){
+            quotes.Remove(p);
+            orders.PlanReason=TerminalText.Get("材料数量过大，请减少下单数量");
+            return (false,Array.Empty<(int,int,int,int)>(),null);
+        }
         quotes.AddOrUpdate(p,plan);
         var order=p.GetModPlayer<TerminalOrders>();
         order.Tree=plan.Tree;
@@ -305,11 +354,65 @@ internal sealed class InstantCraft : ModSystem
         return (plan.Cost==0 && plan.Steps.Count>0,rows,bytes);
     }
 
+    internal const int MaxTeamQuantity=100000;
+
+    // Slice the confirmed plan backwards. Each ingredient can draw only on
+    // stock allocated to this order or on earlier steps in the same slice.
+    private static Plan Slice(Plan full,int requested,out int amount)
+    {
+        amount=requested;
+        var root=full.Steps[^1];
+        if(full.Runs<=512 || root.Batches==1)return full;
+        int batches=(int)Math.Max(1,512L*root.Batches/full.Runs);
+        amount=checked(batches*root.Recipe.createItem.stack);
+        var remaining=new Dictionary<int,int>(full.Used);
+        var demand=new Dictionary<int,int>();
+        var slice=new Plan();
+        for(int i=full.Steps.Count-1;i>=0;i--){
+            var step=full.Steps[i];
+            var product=step.Recipe.createItem;
+            if(i!=full.Steps.Count-1){
+                int need=demand.GetValueOrDefault(product.type);
+                if(need<=0)continue;
+                batches=Math.Min(step.Batches,1+(need-1)/product.stack);
+                demand[product.type]=Math.Max(0,need-checked(batches*product.stack));
+            }
+            var choices=new int[step.Choices.Length][];
+            for(int slot=0;slot<choices.Length;slot++){
+                int left=checked(batches*step.Recipe.requiredItem[slot].stack);
+                var selected=new List<int>();
+                var original=step.Choices[slot];
+                for(int j=0;j<original.Length && left>0;j+=2){
+                    int id=original[j],n=Math.Min(left,original[j+1]);
+                    int stock=Math.Min(n,remaining.GetValueOrDefault(id));
+                    remaining[id]=remaining.GetValueOrDefault(id)-stock;
+                    Add(slice.Used,id,stock);
+                    Add(demand,id,n-stock);
+                    selected.Add(id);selected.Add(n);left-=n;
+                }
+                if(left!=0)throw new InvalidOperationException("Incomplete batch allocation");
+                choices[slot]=selected.ToArray();
+            }
+            slice.Steps.Add(new(step.Recipe,batches,choices));
+        }
+        if(demand.Values.Any(n=>n!=0))throw new InvalidOperationException("Unresolved batch ingredient");
+        slice.Steps.Reverse();
+        return slice;
+    }
+
+    private static bool RunLocal(Player player,Plan full,int count,string ticket)
+    {
+        var part=Slice(full,count,out int amount);
+        var orders=player.GetModPlayer<TerminalOrders>();
+        return SubmitPlan(player,part,ticket,deliver:(items,station)=>
+            orders.Complete(Owner,ticket,items,station,amount,MaterialRows(full),part.Used));
+    }
+
     private static bool Submit(Player player,string key,int count,string ticket)
     {
         if(!quotes.TryGetValue(player,out var plan) || plan.Cost!=0 || plan.Steps.Count==0)return false;
         quotes.Remove(player);
-        return SubmitPlan(player,plan,ticket);
+        return RunLocal(player,plan,count,ticket);
     }
 
     // Background planning must not replace the recipe tree or quote being reviewed.
@@ -321,7 +424,7 @@ internal sealed class InstantCraft : ModSystem
         missing=plan.Missing.Where(pair=>pair.Value>0)
             .OrderBy(pair=>pair.Key).Select(pair=>(pair.Key,pair.Value)).ToArray();
         materials=MaterialRows(plan);
-        return plan.Cost==0 && plan.Steps.Count>0 && SubmitPlan(player,plan,ticket);
+        return plan.Cost==0 && plan.Steps.Count>0 && RunLocal(player,plan,quantity,ticket);
     }
 
     private static TerminalOrders.MaterialStatus[] MaterialRows(Plan plan)=>plan.Used.Keys.Union(plan.Made.Keys).Union(plan.Missing.Keys).OrderBy(id=>id)
@@ -351,13 +454,15 @@ internal sealed class InstantCraft : ModSystem
             if(reserved!=null)foreach(var (type,used) in plan.Used)reserved[type]=reserved.GetValueOrDefault(type)+used;
             return false;
         }
+        var part=Slice(plan,order.stack,out int amount);
         var working=new TeamBank{Stock=bank.Stock.Select(i=>i.Clone()).ToList(),Stations=bank.Stations.Select(i=>i.Clone()).ToList()};
         var copies=bank.Stock.Zip(working.Stock).ToDictionary(pair=>pair.First,pair=>pair.Second);
         var bag=originals.Select(i=>i.Clone()).ToArray();
         var sources=Sources(working.Stock,working.Stations,bag).ToArray();
         var recipient=bank.OrderData.TryGetValue(order,out var delivery) ? TeamNetwork.DeliveryPlayer(player.team,delivery.GetString("bagOwner")) : null;
         bool made=work.WithStations(()=>{
-            return SubmitPlan(player,plan,"",sources,working.Stations,(outputs,stationType)=>{
+            return SubmitPlan(player,part,"",sources,working.Stations,(outputs,stationType)=>{
+                if(outputs.Where(item=>item.type==order.type).Sum(item=>(long)item.stack)<amount)return false;
                 foreach(var item in outputs){
                     if(recipient==null && stationType==item.type)
                         TerminalWorkArea.InstallStation(working.Stations,item,working.Stock.Add,out _);
@@ -382,6 +487,10 @@ internal sealed class InstantCraft : ModSystem
             foreach(var item in working.Batch)SharedActions.Give(recipient,item);
             bank.Stock.RemoveAll(i=>i.IsAir);
             TeamNetwork.SyncDelivery(recipient,before);
+        }
+        if(amount<order.stack){
+            order.stack-=amount;
+            bank.UpdateDetail(order,TerminalOrders.Remaining(MaterialRows(plan),part.Used));
         }
         foreach(var item in working.Batch.Where(i=>!i.IsAir)){bank.Batch.Add(item);bank.NoteDeposit(item.type);}
         return true;

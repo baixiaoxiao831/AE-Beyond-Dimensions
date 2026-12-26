@@ -16,6 +16,8 @@ internal sealed class TeamBank
     internal readonly HashSet<Item> Paused=new();
     internal readonly Dictionary<Item,TerminalOrders.MaterialStatus[]> Details=new();
     internal bool DetailChanged;
+    internal Item RunningOrder;
+    internal int RunningPlayer=-1, RunningToken;
     internal void UpdateDetail(Item order,TerminalOrders.MaterialStatus[] rows){
         if(Details.TryGetValue(order,out var previous) && previous.SequenceEqual(rows))return;
         Details[order]=rows;DetailChanged=true;

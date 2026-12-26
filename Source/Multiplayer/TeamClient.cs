@@ -88,6 +88,7 @@ internal static class TeamClient
         });
     }
     internal static bool Order(int type,int quantity){
+        if(quantity is <1 or >InstantCraft.MaxTeamQuantity)return false;
         if(Remote)return LocalOnly();
         var p=Main.LocalPlayer;
         var pins=InstantCraft.EncodeRoute(p.GetModPlayer<TerminalOrders>().Route);

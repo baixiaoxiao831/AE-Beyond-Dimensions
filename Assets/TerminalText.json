@@ -1,4 +1,7 @@
 {
+  "材料数量过大，请减少下单数量": "Ingredient count too large. Reduce the order quantity.",
+  "联机单笔最多 100000 件": "Multiplayer limit: 100,000 items per order",
+  "分批合成中": "Crafting in batches",
   "左键装填工作台，中键下单": "Left-click to fill the workbench; middle-click to place an order.",
   "合成产物存入终端": "Store order output in the terminal",
   "合成产物放入背包，放不下时存入终端": "Deliver to your inventory; store overflow in the terminal",

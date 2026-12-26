@@ -1,5 +1,23 @@
 # AE: Beyond Dimensions · 更新日志 / Changelog
 
+## AE 0.1.62
+
+### 简体中文
+
+- 自动合成优先使用已有材料，在可行配方中优先选择步骤较少的路线。手动指定的配方和材料仍然优先。
+- 减少多模组环境下不必要的材料互转和循环合成。部分路线的材料数量溢出时，会继续查找其他可行配方。
+- 联机单笔订单上限从 999 件提高到 100000 件。
+- 大额订单自动分批合成，订单列表显示剩余数量。可以暂停、取消或读档后继续制作。取消时保留已完成的产物。
+- 更新自动合成指南和相关提示。
+
+### English
+
+- Autocrafting now favors available materials and viable recipes with fewer steps. Manually selected recipes and ingredients still take priority.
+- Reduced unnecessary material conversions and circular crafting chains when multiple mods are installed. If ingredient counts overflow on one route, the planner continues looking for alternatives.
+- Increased the multiplayer limit from 999 to 100,000 items per order.
+- Large orders now run in batches. The order list shows the remaining quantity. You can pause, cancel or resume after reloading a save. Cancelling keeps finished items.
+- Updated the autocrafting guide and related tooltips.
+
 ## AE 0.1.61
 
 ### 简体中文

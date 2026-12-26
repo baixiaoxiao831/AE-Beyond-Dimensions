@@ -258,7 +258,7 @@ internal static class TeamNetwork
             }
         }else if(op==TeamOp.Order){
             int type=itemType;
-            if(type>0 && type<ItemLoader.ItemCount && quantity is >=1 and <=999 &&
+            if(type>0 && type<ItemLoader.ItemCount && quantity is >=1 and <=InstantCraft.MaxTeamQuantity &&
                 InstantCraft.RecipesFor(type).Length>0 && data.Orders.Count<128){
                 var order=new Item(type);order.stack=quantity;
                 player.GetModPlayer<TerminalSearchSettings>().UseEquipment=equipped;
@@ -269,7 +269,11 @@ internal static class TeamNetwork
                     if(equipped)SharedActions.WithEquipmentSync(player,()=>made=TryCraft(player,data,order,true));
                     else made=TryCraft(player,data,order,true);
                 }
-                if(made)data.OrderData.Remove(order);
+                if(made && order.stack<quantity){
+                    data.RunningOrder=order;data.RunningPlayer=who;data.RunningToken=s.Token;
+                    data.Orders.Add(order);
+                }
+                else if(made)data.OrderData.Remove(order);
                 else if(first)data.Orders.Insert(0,order);
                 else data.Orders.Add(order);
                 Packet(TeamOp.Accepted,token).Send(who);
@@ -429,7 +433,7 @@ internal static class TeamNetwork
             if(!p.active){Forget(who);continue;}
             if(p.dead || TeamWorld.KeyFor(p.team,owners[who])!=s.Key)Close(who,s.Token);
         }
-        if(Main.GameUpdateCount%120==0)ProcessOrders();
+        if(Main.GameUpdateCount%6==0)ProcessOrders();
     }
     private static void ProcessOrders(){
         var checkedBanks=new HashSet<string>();
@@ -437,13 +441,39 @@ internal static class TeamNetwork
             if(p.dead || !owners.TryGetValue(p.whoAmI,out var id))continue;
             string key=TeamWorld.KeyFor(p.team,id);
             if(!checkedBanks.Add(key) || !TeamWorld.Banks.TryGetValue(key,out var b) || b.Orders.Count==0)continue;
+            var running=b.RunningOrder;
+            if(running!=null && (!b.Orders.Contains(running) || b.Paused.Contains(running) || b.Orders[0]!=running))
+                running=b.RunningOrder=null;
+            if(running==null && Main.GameUpdateCount%120!=0)continue;
             b.DetailChanged=false;bool completed=false;
             var reserved=new Dictionary<int,int>();
             for(int index=0;index<b.Orders.Count;index++){
                 if(b.OrderData.TryGetValue(b.Orders[index],out var saved) &&
                    (!saved.GetBool("waiting") || saved.GetString("provider")!=ModContent.GetInstance<ProbeMod>().Name))continue;
-                if(b.Paused.Contains(b.Orders[index]) || !TryCraft(p,b,b.Orders[index],false,reserved))continue;
-                b.Details.Remove(b.Orders[index]);b.OrderData.Remove(b.Orders[index]);b.Orders.RemoveAt(index);completed=true;break;
+                var order=b.Orders[index];
+                if(b.Paused.Contains(order))continue;
+                int before=order.stack;
+                bool success=false;
+                if(order==running && b.RunningPlayer>=0 && sessions.TryGetValue(b.RunningPlayer,out var session)
+                    && session.Key==key && session.Token==b.RunningToken){
+                    var owner=Main.player[b.RunningPlayer];
+                    var bag=owner.inventory.Take(58).Select(i=>(i.type,i.stack,i.prefix)).ToArray();
+                    SharedActions.WithEquipmentSync(owner,()=>success=TryCraft(owner,b,order,true,reserved));
+                    if(success)SyncDelivery(owner,bag);
+                } else success=TryCraft(p,b,order,false,reserved);
+                if(!success){
+                    if(order==running){b.RunningOrder=null;b.RunningPlayer=-1;}
+                    continue;
+                }
+                completed=true;
+                if(order.stack<before){
+                    if(order!=running)b.RunningPlayer=-1;
+                    b.RunningOrder=order;
+                }else{
+                    b.RunningOrder=null;b.RunningPlayer=-1;
+                    b.Details.Remove(order);b.OrderData.Remove(order);b.Orders.RemoveAt(index);
+                }
+                break;
             }
             if(completed || b.DetailChanged)Broadcast(key,b);
         }

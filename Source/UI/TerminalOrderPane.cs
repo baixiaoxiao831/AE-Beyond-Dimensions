@@ -333,7 +333,7 @@ internal sealed class TerminalOrderPane
     }
 
     private bool Quantity(out int quantity) => int.TryParse(text, NumberStyles.None,
-        CultureInfo.InvariantCulture, out quantity) && quantity > 0;
+        CultureInfo.InvariantCulture, out quantity) && quantity > 0 && (!TeamClient.Open || quantity<=InstantCraft.MaxTeamQuantity);
 
     private void Next(int quantity)
     {
@@ -374,7 +374,7 @@ internal sealed class TerminalOrderPane
             if (Pressed()) { Editing = true; replaceQuantity = false; Main.clrInput(); }
         }
         if (DrawButton(batch, 120, 51, 38, TerminalText.Get("下一页"), TerminalText.Get("查看材料清单"), selected && valid)) Next(quantity);
-        string status = selected ? orders.Status : TerminalText.Get("请先从配方浏览器选择物品");
+        string status = TeamClient.Open && quantity>InstantCraft.MaxTeamQuantity ? TerminalText.Get("联机单笔最多 100000 件") : selected ? orders.Status : TerminalText.Get("请先从配方浏览器选择物品");
         if (status.Length > 0) Caption(batch, status, Rect(8, 93, 160, 10), 7, Ink, .5f);
         return true;
     }
