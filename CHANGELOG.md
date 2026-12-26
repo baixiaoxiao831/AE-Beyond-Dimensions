@@ -1,5 +1,17 @@
 # AE: Beyond Dimensions · 更新日志 / Changelog
 
+## AE 0.1.65
+
+### 简体中文
+
+- 终端指南的「自动合成」分类新增「无限水槽」页面，介绍制作配方、安装方法、流体显示和可替代的材料。
+- 将鼠标悬停在无限水槽上，长按物品指南快捷键（默认 G）即可打开该页。
+
+### English
+
+- Added an Infinite Sink page under Autocrafting in the terminal guide. It covers the recipe, installation, fluid display and supported ingredients.
+- Hover over the Infinite Sink and hold the item guide key (G by default) to open its page.
+
 ## AE 0.1.64
 
 ### 简体中文

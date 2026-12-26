@@ -1,4 +1,4 @@
 displayName = AE: Beyond Dimensions
 author = baixiaoxiao & Codex
-version = 0.1.64
+version = 0.1.65
 weakReferences = MagicStorage, ImproveGame, SubworldLibrary

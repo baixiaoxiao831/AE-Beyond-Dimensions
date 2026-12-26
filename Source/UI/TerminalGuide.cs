@@ -52,6 +52,7 @@ public sealed class TerminalGuide : ModSystem
     private ulong lastHover;
     private long started;
     private bool slots=true,cards, crafting, quantum, arena, inventoryAtOpen;
+    private static readonly string[] CraftingPages = ["order","plan","sink"];
     private static readonly string[] QuantumPages = ["singularity","pair","quantumCard","ring","link"];
     private static readonly string[] ArenaPages = ["teleporter","platforms","environment"];
     private static bool HasArena => ModLoader.HasMod("SubworldLibrary");
@@ -73,7 +74,7 @@ public sealed class TerminalGuide : ModSystem
         activeChapter=jumpChapter??"";
         page=jumpChapter!=null?"cards":id;
         scroll=0;
-        if(id is "crafting" or "order" or "plan")crafting=true;
+        if(id=="crafting" || CraftingPages.Contains(id))crafting=true;
         if(id=="install")slots=true;
         if(ArenaPages.Contains(id))arena=true;
         if(QuantumPages.Contains(id))quantum=true;
@@ -113,6 +114,7 @@ public sealed class TerminalGuide : ModSystem
     internal bool ItemShortcutDown => GuideDown && hovered!="" && Main.GameUpdateCount-lastHover<=1;
     internal static string Entry(Item item) => item.ModItem switch
     {
+        LiquidSink=>"sink",
         MagnetCard=>"magnet", ShimmerCard=>"shimmer", ReforgeCard=>"reforge", ReforgeUpgradeCard=>"reforgeUpgrade",
         MasterControlCard when ModLoader.HasMod("ImproveGame")=>"control",
         Singularity=>"singularity", EntangledSingularity=>"pair", QuantumCard=>"quantumCard",
@@ -221,7 +223,7 @@ public sealed class TerminalGuide : ModSystem
             y+=step;
             if(Button(new Rectangle(pad,y,edge-pad,step),Text["overview"],page=="overview"))Go("overview");
             y+=step;
-            Group("slots",ref slots,"install");Group("cards",ref cards,CardPages);Group("crafting",ref crafting,"order","plan");
+            Group("slots",ref slots,"install");Group("cards",ref cards,CardPages);Group("crafting",ref crafting,CraftingPages);
             Group("quantum",ref quantum,QuantumPages);
             if(HasArena)Group("arena",ref arena,ArenaPages);
         }
@@ -231,7 +233,7 @@ public sealed class TerminalGuide : ModSystem
         if(page is "index" or "slots" or "crafting" or "quantum" or "arena" or "search"){
             int yy=top;
             if(page=="search"){Label(Text["search"]+"   "+search+"|",x,yy,Color.White);yy+=step+6;}
-            string[] entries=page switch{"index"=>new[]{"overview","slots","cards","crafting","quantum"}.Concat(HasArena?new[]{"arena"}:Array.Empty<string>()).ToArray(),"arena"=>ArenaPages,"slots"=>new[]{"install"},"cards"=>CardPages,"quantum"=>QuantumPages,"crafting"=>new[]{"order","plan"},_=>new[]{"overview","install"}.Concat(CardPages).Concat(QuantumPages).Concat(HasArena?ArenaPages:Array.Empty<string>()).Concat(new[]{"order","plan"}).ToArray()};
+            string[] entries=page switch{"index"=>new[]{"overview","slots","cards","crafting","quantum"}.Concat(HasArena?new[]{"arena"}:Array.Empty<string>()).ToArray(),"arena"=>ArenaPages,"slots"=>new[]{"install"},"cards"=>CardPages,"quantum"=>QuantumPages,"crafting"=>CraftingPages,_=>new[]{"overview","install"}.Concat(CardPages).Concat(QuantumPages).Concat(HasArena?ArenaPages:Array.Empty<string>()).Concat(CraftingPages).ToArray()};
             foreach(var id in entries){
                 if(page=="search" && !new[]{"","Lead","H1","P1","H2","P2","H3","P3"}.Any(k=>(Text.TryGetValue(id+k,out var value) && value.Contains(search,StringComparison.OrdinalIgnoreCase) || id=="overview" && Text.TryGetValue("grouped"+k,out var grouped) && grouped.Contains(search,StringComparison.OrdinalIgnoreCase))))continue;
                 Fill(new Rectangle(x+3,yy+step/2,3,3),Color.LightGray);
@@ -275,7 +277,7 @@ public sealed class TerminalGuide : ModSystem
                     Article(card,true);
                 }
             }else{
-                Article(page,QuantumPages.Contains(page));
+                Article(page,page=="sink" || QuantumPages.Contains(page));
                 if(page=="overview"){lines.Add(("",false));Article("grouped");}
             }
             wrapKey=key;
@@ -320,9 +322,10 @@ public sealed class TerminalGuide : ModSystem
                 }else if(row.Value.StartsWith("@icon/")){
                     var entry=row.Value[6..];
                     TerminalSkin.BeginPixelBatch(batch);
-                    if (QuantumPages.Contains(entry))
+                    if (entry=="sink" || QuantumPages.Contains(entry))
                     {
                         int type=entry switch {
+                            "sink"=>ModContent.ItemType<LiquidSink>(),
                             "singularity"=>ModContent.ItemType<Singularity>(), "pair"=>ModContent.ItemType<EntangledSingularity>(),
                             "quantumCard"=>ModContent.ItemType<QuantumCard>(), "ring"=>ModContent.ItemType<QuantumRing>(),
                             _=>ModContent.ItemType<QuantumLinkChamber>()
