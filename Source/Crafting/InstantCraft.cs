@@ -67,9 +67,15 @@ internal sealed class InstantCraft : ModSystem
 
     internal static Recipe[] RecipesFor(int type) => recipes.GetValueOrDefault(type) ?? Array.Empty<Recipe>();
 
-    internal static Dictionary<int,int> AvailableCounts() => Inputs(Main.LocalPlayer)
+    internal static Dictionary<int,int> AvailableCounts()
+    {
+        var counts = Inputs(Main.LocalPlayer)
         .GroupBy(item => item.type)
         .ToDictionary(group => group.Key, group => (int)Math.Min(int.MaxValue, group.Sum(item => (long)item.stack)));
+
+        LiquidSink.IncludeCounts(Main.LocalPlayer, counts);
+        return counts;
+    }
 
     private sealed record Step(Recipe Recipe,int Batches,int[][] Choices);
     internal sealed record Node(int Type,int Count,int Parent,bool Missing,Recipe? Recipe=null);
@@ -135,8 +141,9 @@ internal sealed class InstantCraft : ModSystem
     { if(n!=0) dict[id]=checked(dict.GetValueOrDefault(id)+n); }
 
     private sealed class Planner(Player player,int resultType, Dictionary<string,string>? route=null, Dictionary<int,int>? reserved=null,IEnumerable<Item>? shared=null,
-        Dictionary<int,int>? counts=null,Dictionary<int,Recipe[]>? candidates=null)
+        Dictionary<int,int>? counts=null,Dictionary<int,Recipe[]>? candidates=null, List<Item>? sharedStations=null)
     {
+        private readonly bool sink = LiquidSink.Find(player, sharedStations) != null;
         private readonly Dictionary<int,int> stock=counts??(shared??InputsFor(player,ContentSamples.ItemsByType[resultType])).GroupBy(i=>i.type).ToDictionary(g=>g.Key,g=>(int)Math.Min(int.MaxValue,g.Sum(i=>(long)i.stack)));
         private int trials;
         internal Plan Build(int target,int count)=>Make(target,count,new(),new(),-1);
@@ -149,7 +156,7 @@ internal sealed class InstantCraft : ModSystem
                 availability[r]=ok=!r.Disabled && r.requiredTile.All(t=>t<0 || player.adjTile[t]) && RecipeLoader.RecipeAvailable(r);
             return ok;
         }
-        private int Free(Plan p,int type)=>Math.Max(0,stock.GetValueOrDefault(type)-(reserved?.GetValueOrDefault(type) ?? 0)-p.Used.GetValueOrDefault(type));
+        private int Free(Plan p,int type)=>sink && LiquidSink.Supplies(type) ? int.MaxValue : Math.Max(0,stock.GetValueOrDefault(type)-(reserved?.GetValueOrDefault(type) ?? 0)-p.Used.GetValueOrDefault(type));
         private int Take(Plan p,int id,int n)
         {
             int available=Math.Min(n,Free(p,id));
@@ -209,6 +216,8 @@ internal sealed class InstantCraft : ModSystem
                                 int pinnedType=TerminalOrders.ResolveResultType(material);
                                 if(ids.Contains(pinnedType))ids=new[]{pinnedType};
                             }
+                            // An explicit recipe pin wins. Otherwise use the renewable alternative first.
+                            if(sink && ids.Length>1)ids=ids.OrderByDescending(LiquidSink.Supplies).ToArray();
                             var selected=new List<int>();
                             foreach(int alt in ids.Distinct()) {
                                 int got=Take(p,alt,left);
@@ -273,6 +282,7 @@ internal sealed class InstantCraft : ModSystem
                     lastCheck=Main.GameUpdateCount;
                     var stock=player.GetModPlayer<TerminalStorage>().DisplaySlots.Where(i=>!i.IsAir && !i.favorited)
                         .GroupBy(i=>i.type).ToDictionary(g=>g.Key,g=>(int)Math.Min(int.MaxValue,g.Sum(i=>(long)i.stack)));
+                    LiquidSink.IncludeCounts(player,stock);
                     if(!initialized || counts.Count!=stock.Count || stock.Keys.Any(type=>!counts.ContainsKey(type))){
                         var reachable=stock.Keys.ToHashSet();
                         int previous;
@@ -448,10 +458,12 @@ internal sealed class InstantCraft : ModSystem
         var route=new Dictionary<string,string>();
         if(bank.OrderData.TryGetValue(order,out var metadata))
             foreach(var pin in metadata.GetList<Terraria.ModLoader.IO.TagCompound>("route"))route[pin.GetString("key")]=pin.GetString("choice");
-        var plan=work.WithStations(()=>new Planner(player,order.type,route:route,reserved:reserved,shared:available).Build(order.type,order.stack),bank.Stations);
+        var plan=work.WithStations(()=>new Planner(player,order.type,route:route,reserved:reserved,shared:available,sharedStations:bank.Stations).Build(order.type,order.stack),bank.Stations);
         if(!useBag)bank.UpdateDetail(order,MaterialRows(plan));
         if(plan.Cost!=0 || plan.Steps.Count==0){
-            if(reserved!=null)foreach(var (type,used) in plan.Used)reserved[type]=reserved.GetValueOrDefault(type)+used;
+            if(reserved!=null)foreach(var (type,used) in plan.Used)
+                if(!LiquidSink.Supplies(type) || LiquidSink.Find(player,bank.Stations)==null)
+                    reserved[type]=reserved.GetValueOrDefault(type)+used;
             return false;
         }
         var part=Slice(plan,order.stack,out int amount);
@@ -500,6 +512,7 @@ internal sealed class InstantCraft : ModSystem
         Func<Item[],int,bool>? deliver=null)
     {
         var result=plan.Steps[^1].Recipe.createItem;
+        bool sink=LiquidSink.Find(player,sharedStations)!=null;
         var sources=(shared??InputsFor(player,result)).Distinct().ToLookup(i=>i.type);
         var debits=new Dictionary<Item,int>(ReferenceEqualityComparer.Instance);
         var created=new Dictionary<int,List<Item>>();
@@ -519,6 +532,11 @@ internal sealed class InstantCraft : ModSystem
                         slots[i+1]-=allocation; reserved-=allocation;
                         int needed=Math.Min(allocation,amount);amount-=needed;
                         if(needed==0)continue;
+                        if(sink && LiquidSink.Supplies(type)){
+                            // Only the per-craft quantity reaches hooks. No virtual stock enters delivery.
+                            consumed.Add(new Item(type,needed));
+                            continue;
+                        }
                         if(created.TryGetValue(type,out var products))
                             foreach(var item in products.Where(x=>!x.IsAir)) {
                                 int n=Math.Min(needed,item.stack);var copy=item.Clone();copy.stack=n;consumed.Add(copy);
@@ -533,7 +551,7 @@ internal sealed class InstantCraft : ModSystem
                     }
                 }
                 var output=step.Recipe.createItem.Clone();
-                RecipeLoader.OnCraft(output,step.Recipe,consumed,new Item());
+                ServerCrafting.OnCraft(output,step.Recipe,consumed);
                 if(output.IsAir || output.stack>output.maxStack)return false;
                 if(!created.TryGetValue(output.type,out var bucket))created[output.type]=bucket=new();
                 // Keep individual crafted item data while avoiding one slot per identical batch.

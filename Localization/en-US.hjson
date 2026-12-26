@@ -87,6 +87,7 @@ Mods: {
 		QuantumChannel: Quantum channel: {0}
 
 		Tiles: {
+			LiquidSinkTile.MapEntry: Infinite Sink
 			LargeQuantumRingTile.MapEntry: Quantum Ring Frame
 			LargeQuantumLinkTile.MapEntry: Quantum Link Chamber
 			QuantumRingTile.MapEntry: Quantum Ring Frame
@@ -101,7 +102,18 @@ Mods: {
 			MEControllerTile.MapEntry: ME Controller
 		}
 
+		SinkLiquids: {
+			Water: Water
+			Honey: Honey
+			Lava: Lava
+		}
+
 		Items: {
+			LiquidSink: {
+				DisplayName: Infinite Sink
+				Tooltip: Install in AE workstations for water, honey and lava. Supplies all three filled buckets, Bottled Water and Bottled Honey without depletion.
+			}
+
 			QuantumCard: {
 				DisplayName: Quantum Card
 				Tooltip: Install in the dedicated terminal slot to unlock singularity installation in the terminal and ring

@@ -137,7 +137,8 @@ internal static class TeamClient
         bool view=op is TeamOp.ViewPatch or TeamOp.ViewCommit;
         bool passive=view && r.ReadBoolean();
         bool locked=op==TeamOp.Closed && r.ReadBoolean();
-        if(!passive && (id!=token || !Open && !opening))return;
+        bool current=passive || id==token && (Open || opening);
+        if(!view && !current)return;
         if(op==TeamOp.WrongController){
             Main.NewText(TerminalText.Get("无法打开这台控制器，请确认距离和队伍颜色。"));
             if(Open)SystemUI.EndTeamVisit();Reset();return;
@@ -150,10 +151,17 @@ internal static class TeamClient
         if(op==TeamOp.Accepted){product=0;return;}
         if(!view)return;
         int team=r.ReadByte();
-        if(team!=Main.LocalPlayer.team || passive && Open)return;
+        // A team change can race an older inventory snapshot. Consume its wire data
+        // without applying stale rows or acknowledgements to the new session.
+        bool apply=current && team==Main.LocalPlayer.team && !(passive && Open);
         if(op==TeamOp.ViewPatch){
-            CompletedView=0;
             int tab=r.ReadByte(),start=r.ReadInt32(),remove=r.ReadInt32(),count=r.ReadByte();
+            if(!apply){
+                // Three Int32 fields, a Boolean and, for stock, two Int64 timestamps.
+                r.ReadBytes(count*(tab==0?29:13));
+                return;
+            }
+            CompletedView=0;
             var rows=incoming[tab];
             if(remove==-1)rows.Clear();
             else if(remove!=count && remove>0)rows.RemoveRange(start,remove);
@@ -169,8 +177,10 @@ internal static class TeamClient
             return;
         }
         int acknowledged=r.ReadInt32(),version=r.ReadInt32();
-        CompletedView=r.ReadInt64();
+        long completed=r.ReadInt64();
         bool remote=r.ReadBoolean();
+        if(!apply)return;
+        CompletedView=completed;
         if(dirtyTabs[0]){
             Stock=incoming[0].ToArray();
             var delivered=Stock.Where(i=>stockInfo.TryGetValue(i,out var info) && info.Receipt!=0).ToArray();

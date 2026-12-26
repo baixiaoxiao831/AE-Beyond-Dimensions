@@ -1,5 +1,21 @@
 # AE: Beyond Dimensions · 更新日志 / Changelog
 
+## AE 0.1.64
+
+### 简体中文
+
+- 新增无限水槽。装入终端工作方块栏后，手动合成和自动订单都能使用水、蜂蜜和熔岩，无需靠近液体。
+- 无限水槽可替代水桶、蜂蜜桶、熔岩桶、瓶装水和瓶装蜂蜜，不消耗已有的对应物品。三种流体各显示 2,147,483,647，使用时不减少，不能直接取出。
+- 修复专用服务器启用 Recipe Browser 0.12 或 0.12.0.3 时，终端手动合成和自动订单可能失败的问题。
+- 修复多人模式下靠近水源仍无法合成瓶装水的问题，并修复切换队伍时的库存同步警告。
+
+### English
+
+- Added the Infinite Sink. Install it in a terminal station slot to supply water, honey and lava for manual crafting and automatic orders without standing near liquids.
+- The sink supplies Water Buckets, Honey Buckets, Lava Buckets, Bottled Water and Bottled Honey without consuming your own items. Each fluid shows 2,147,483,647, never runs out and cannot be withdrawn directly.
+- Fixed manual crafting and automatic orders failing on dedicated servers with Recipe Browser 0.12 or 0.12.0.3 enabled.
+- Fixed crafting Bottled Water near water in multiplayer and inventory sync warnings when switching teams.
+
 ## AE 0.1.62
 
 ### 简体中文

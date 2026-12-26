@@ -17,6 +17,7 @@ internal static class TerminalTooltip
 
     internal static int HoveredType { get; private set; }
     private static bool itemStyle;
+    private static int sinkStart;
     private static Color titleColor;
 
     internal static Func<Item,string>? ItemDetails;
@@ -33,6 +34,11 @@ internal static class TerminalTooltip
         HoveredType = item.type;
         string hint=TerminalGuide.Instance.Hover(item);
         if(hint.Length>0 && !detail.Contains(hint)) detail+="\n"+hint;
+        if (item.ModItem is LiquidSink && ReferenceEquals(item,LiquidSink.Find(Main.LocalPlayer))) {
+            sinkStart = detail.Length;
+            for (int row=0; row<LiquidSink.Buckets.Length; row++)
+                detail += "\n       " + SinkFluids.Name(row) + "   " + SinkFluids.Quantity;
+        }
         titleColor = item.master || item.rare == ItemRarityID.Master ? new Color(255,(int)(Main.masterColor*200),0) :
             item.expert || item.rare == ItemRarityID.Expert ? Main.DiscoColor :
             item.rare >= ItemRarityID.Count ? RarityLoader.GetRarity(item.rare).RarityColor : ItemRarity.GetColor(item.rare);
@@ -66,6 +72,7 @@ internal static class TerminalTooltip
     {
         if (string.IsNullOrEmpty(caption))
             return;
+        sinkStart = -1;
         itemStyle = false;
         titleColor = new Color(252,252,252);
         title = caption;
@@ -148,7 +155,8 @@ internal static class TerminalTooltip
             string owner = detail[..split];
             Text(owner, note.X, top, new Color(119,119,255));
             int bodyY=top+(int)TerminalFont.Measure(owner,scale).Y;
-            string body=detail[(split+1)..];
+            string body=sinkStart<0 ? detail[(split+1)..] :
+                sinkStart<=split ? "" : detail[(split+1)..sinkStart];
             int last=body.LastIndexOf('\n');
             var hint=body[(last+1)..];
             if(hint==TerminalGuide.Instance.Hint){
@@ -158,6 +166,17 @@ internal static class TerminalTooltip
                 if(TerminalGuide.Instance.DrawHold(batch,hint,row))body=last<0?"":body[..last];
             }
             Text(body,note.X,bodyY,Color.LightGray);
+            if (sinkStart>=0) {
+                float line = TerminalFont.Measure("0",scale).Y;
+                float first = bodyY + (body.Length==0 ? 0 : TerminalFont.Measure(body,scale).Y);
+                for (int row=0; row<LiquidSink.Buckets.Length; row++) {
+                    float yRow = first + row*line;
+                    int size = Math.Max(1,(int)(line*.8f));
+                    SinkFluids.Surface(batch,row,new Rectangle(x+paddingX,(int)(yRow+(line-size)/2),size,size));
+                    TerminalFont.Draw(batch,SinkFluids.Name(row),new Vector2(x+paddingX+line+2*scale,yRow),Color.LightGray,scale);
+                    TerminalFont.Draw(batch,SinkFluids.Quantity,new Vector2(x+width-paddingX,yRow),Color.White,scale,1f);
+                }
+            }
         }
         else Text(detail, note.X, top, itemStyle ? new Color(119,119,255) : new Color(168,168,168));
     }

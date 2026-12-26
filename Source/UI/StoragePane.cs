@@ -145,7 +145,8 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
         IReadOnlyList<int> products=Array.Empty<int>();
         bool terminalFilter=TerminalFilters.Selected(remainder)>0;
         var layout=new List<TerminalStorage.Cell?>();
-        int pendingStart=0;
+        int pendingStart=0, fluidStart=0, fluidCount=0;
+        Span<int> fluids=stackalloc int[3];
         if(crafting){
             products=craftCatalog.Read(Main.LocalPlayer);
             if(remainder.Length>0)products=products.Where(type=>jei && !tagged && !terminalFilter && bridge.JeiMatches!=null
@@ -169,6 +170,14 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
         pendingStart=layout.Count;
         for (int i=0;i<pending.Count;i++) layout.Add(null);
         while (layout.Count % Columns != 0) layout.Add(null);
+        fluidStart=layout.Count;
+        if(!terminalFilter && LiquidSink.Find(Main.LocalPlayer)!=null) {
+            for(int row=0;row<LiquidSink.Buckets.Length;row++) {
+                if(!SinkFluids.Matches(row,query.Trim()))continue;
+                fluids[fluidCount++]=row;
+                layout.Add(null);
+            }
+        }
         foreach (var cell in groups) if(!cell.Delivered) AddGroup(cell);
         }
         int maxRow=Math.Max(0,((crafting?products.Count:layout.Count) + Columns-1) / Columns - rows);
@@ -234,6 +243,10 @@ internal sealed class StoragePane(EquipmentPane equipment, Action openSettings, 
                 }
                 if (i>=pendingStart && i-pendingStart<pending.Count) {
                     DrawPending(batch, pending[i-pendingStart], pos);
+                    continue;
+                }
+                if(i>=fluidStart && i-fluidStart<fluidCount){
+                    SinkFluids.DrawCell(batch,fluids[i-fluidStart],pos);
                     continue;
                 }
                 var cell=i<layout.Count ? layout[i] : null;

@@ -52,20 +52,24 @@ public sealed class TerminalBench : ModPlayer
     // Installed stations stay active until the craft commits.
     private Dictionary<Item,Item> borrowed=new(ReferenceEqualityComparer.Instance);
     private bool BorrowedAvailable() => borrowed.All(pair=>Player.GetModPlayer<TerminalWorkArea>().Stations.Contains(pair.Value)
-        && pair.Key.type==pair.Value.type && pair.Value.stack>=pair.Key.stack && !pair.Value.favorited);
+        && !pair.Value.IsAir && (pair.Value.ModItem is LiquidSink && LiquidSink.Supplies(pair.Key.type)
+            || pair.Key.type==pair.Value.type && pair.Value.stack>=pair.Key.stack && !pair.Value.favorited));
     private IEnumerable<Item> Parts => Held.SelectMany(group => group);
     private bool Available(Recipe r) => !r.Disabled && InstantCraft.AllowedRecipe(r) &&
         Player.GetModPlayer<TerminalWorkArea>().WithStations(() =>
             r.requiredTile.All(t => t < 0 || (t < Player.adjTile.Length && Player.adjTile[t])) &&
             RecipeLoader.RecipeAvailable(r));
 
-    private List<(Item Source,int Amount)>[]? Allocate(Recipe recipe, bool partial = false)
+    private List<(Item Source,int Amount,int Liquid)>[]? Allocate(Recipe recipe, bool partial = false)
     {
         if (!partial && !Available(recipe)) return null;
         var sources = (TeamClient.Open?(IEnumerable<Item>)remoteOwned:OwnedParts).Concat(InstantCraft.InputsFor(Player,recipe.createItem))
             .Distinct().Where(i => !i.IsAir).ToArray();
         var free = sources.Select(i => i.stack).ToArray();
         var ingredients = recipe.requiredItem;
+        var sink = LiquidSink.Find(Player);
+        var liquids = ingredients.Select(i => sink == null ? 0 :
+            InstantCraft.Alternatives(recipe,i.type).FirstOrDefault(LiquidSink.Supplies)).ToArray();
         var candidates = ingredients.Select(i => {
             var types = InstantCraft.Alternatives(recipe,i.type);
             return Enumerable.Range(0,sources.Length).Where(s => types.Contains(sources[s].type)).ToArray();
@@ -92,8 +96,10 @@ public sealed class TerminalBench : ModPlayer
             path.Remove(i);return need-left;
         }
         for(int i=0;i<ingredients.Count;i++)
-            if(Assign(i,ingredients[i].stack,new())!=ingredients[i].stack && !partial)return null;
-        return reserved.Select(group=>group.Where(k=>k.Value>0).Select(k=>(sources[k.Key],k.Value)).ToList()).ToArray();
+            if(liquids[i]==0 && Assign(i,ingredients[i].stack,new())!=ingredients[i].stack && !partial)return null;
+        return reserved.Select((group,i)=>liquids[i]!=0
+            ? new List<(Item,int,int)> { (sink,ingredients[i].stack,liquids[i]) }
+            : group.Where(k=>k.Value>0).Select(k=>(sources[k.Key],k.Value,0)).ToList()).ToArray();
     }
     private readonly Dictionary<int,(int Missing,bool Craftable)[]> previews = new();
     private ulong previewTick;
@@ -149,7 +155,8 @@ public sealed class TerminalBench : ModPlayer
         var area=Player.GetModPlayer<TerminalWorkArea>();
         var nextBorrowed=new Dictionary<Item,Item>(ReferenceEqualityComparer.Instance);
         var next=allocation.Select(group=>group.Select(part=>{
-            var item=part.Source.Clone();item.stack=part.Amount;
+            var item=part.Liquid!=0 ? new Item(part.Liquid) : part.Source.Clone();
+            item.stack=part.Amount;
             if(area.Stations.Contains(part.Source))nextBorrowed[item]=part.Source;
             return item;
         }).ToList()).ToArray();
@@ -249,11 +256,14 @@ public sealed class TerminalBench : ModPlayer
                 foreach(var part in Held[i]){
                     int n=Math.Min(need,part.stack);need-=n;
                     if(n>0){var copy=part.Clone();copy.stack=n;consumed.Add(copy);}
-                    if(borrowed.TryGetValue(part,out var station))stationDebits[station]=stationDebits.GetValueOrDefault(station)+n;
+                    if(borrowed.TryGetValue(part,out var station)){
+                        if(station.ModItem is not LiquidSink || !LiquidSink.Supplies(part.type))
+                            stationDebits[station]=stationDebits.GetValueOrDefault(station)+n;
+                    }
                     else if(part.stack>n){var copy=part.Clone();copy.stack-=n;refunds.Add(copy);}
                 }
             }
-            RecipeLoader.OnCraft(output,r,consumed,new Item());
+            ServerCrafting.OnCraft(output,r,consumed);
             var area=Player.GetModPlayer<TerminalWorkArea>();
             if(!BorrowedAvailable() || stationDebits.Any(p=>p.Value>p.Key.stack) || (!Serving && !FitsCursor(output)))return false;
             foreach(var (item,n) in stationDebits){

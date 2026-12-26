@@ -87,6 +87,7 @@ Mods: {
 		QuantumChannel: 量子频道：{0}
 
 		Tiles: {
+			LiquidSinkTile.MapEntry: 无限水槽
 			LargeQuantumRingTile.MapEntry: 量子环框架
 			LargeQuantumLinkTile.MapEntry: 量子链接仓
 			QuantumRingTile.MapEntry: 量子环框架
@@ -101,7 +102,18 @@ Mods: {
 			MEControllerTile.MapEntry: ME 控制器
 		}
 
+		SinkLiquids: {
+			Water: 水
+			Honey: 蜂蜜
+			Lava: 熔岩
+		}
+
 		Items: {
+			LiquidSink: {
+				DisplayName: 无限水槽
+				Tooltip: 放入 AE 工作方块栏，持续提供水、蜂蜜和熔岩环境及材料。可替代三种液体桶、瓶装水和瓶装蜂蜜。
+			}
+
 			QuantumCard: {
 				DisplayName: 量子卡
 				Tooltip: 装入终端下方的专用卡槽，解锁终端和量子环的奇点安装

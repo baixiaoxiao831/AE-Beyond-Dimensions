@@ -130,7 +130,7 @@ public sealed class TerminalWorkArea : ModPlayer
         return result;
     }
 
-    private const int Alchemy = -1, Water = -2, Honey = -3, Lava = -4, Shimmer = -5;
+    private const int Alchemy = -1, Water = -2, Honey = -3, Lava = -4, Shimmer = -5, InfiniteLiquids = -6;
 
     private static bool ResolveComposite(Item item)
     {
@@ -149,6 +149,9 @@ public sealed class TerminalWorkArea : ModPlayer
     private static HashSet<int> Resolve(Item item, HashSet<int> path, HashSet<int>? tiles, out bool composite)
     {
         composite = false;
+        // Only the actual installed sink can supply ingredients, never a decrafted component.
+        if (item.ModItem is LiquidSink)
+            return path.Count == 0 ? new() { Water, Honey, Lava, InfiniteLiquids } : new();
         var result = item.createTile >= 0 ? StationCapabilities(item.createTile, StationRecipeIndex.Required) : new HashSet<int>();
         if (item.createTile >= 0) tiles?.Add(item.createTile);
         switch (item.type)
@@ -207,16 +210,28 @@ public sealed class TerminalWorkArea : ModPlayer
         _ => Array.Empty<int>()
     };
 
+    internal static void ApplyTile(Player player, int tile)
+    {
+        if ((uint)tile >= player.adjTile.Length) return;
+        player.adjTile[tile] = true;
+        foreach (int other in NativeAdjacency(tile)) player.adjTile[other] = true;
+        if (tile == TileID.AlchemyTable) player.alchemyTable = true;
+        TileLoader.AdjTiles(player, tile);
+    }
+
     // External planners can use the installed stations with their normal Terraria recipe checks.
     // Project adjacency only for the quote/submit callback and restore the player's actual surroundings.
     internal T WithStations<T>(Func<T> callback, List<Item>? shared=null)
     {
         var stations=shared??(TeamClient.Open || TeamSupply.Active && TeamClient.InventoryTeam==Player.team?TeamClient.Stations:Stations);
-        if (stations.Count == 0) return callback();
+        if (stations.Count == 0 && !Main.dedServ) return callback();
+        var local = Main.LocalPlayer;
+        var saved = (local.alchemyTable, local.adjWater, local.adjHoney, local.adjLava, local.adjShimmer);
         var adjacent = (bool[])Player.adjTile.Clone();
         var environment = (Player.alchemyTable, Player.adjWater, Player.adjHoney, Player.adjLava, Player.adjShimmer);
         try
         {
+            if (Main.dedServ) ServerCrafting.Scan(Player);
             var tiles = new HashSet<int>();
             var functions = new HashSet<int>();
             foreach (var station in stations)
@@ -224,23 +239,22 @@ public sealed class TerminalWorkArea : ModPlayer
                 if (station.IsAir) continue;
                 functions.UnionWith(Resolve(station, new HashSet<int>(), tiles, out _));
             }
-            foreach (int tile in tiles)
-            {
-                if ((uint)tile >= Player.adjTile.Length) continue;
-                Player.adjTile[tile] = true;
-                foreach (int other in NativeAdjacency(tile)) Player.adjTile[other] = true;
-                if (tile == TileID.AlchemyTable) Player.alchemyTable = true;
-                TileLoader.AdjTiles(Player,tile);
-            }
+            foreach (int tile in tiles) ApplyTile(Player, tile);
             Player.alchemyTable |= functions.Contains(Alchemy);
             Player.adjWater |= functions.Contains(Water);
             Player.adjHoney |= functions.Contains(Honey);
             Player.adjLava |= functions.Contains(Lava);
             Player.adjShimmer |= functions.Contains(Shimmer);
+            // Vanilla liquid conditions use LocalPlayer even under CurrentPlayerOverride.
+            if (Main.dedServ)
+                (local.alchemyTable, local.adjWater, local.adjHoney, local.adjLava, local.adjShimmer) =
+                    (Player.alchemyTable, Player.adjWater, Player.adjHoney, Player.adjLava, Player.adjShimmer);
             return callback();
         }
         finally
         {
+            if (Main.dedServ)
+                (local.alchemyTable, local.adjWater, local.adjHoney, local.adjLava, local.adjShimmer) = saved;
             adjacent.CopyTo(Player.adjTile, 0);
             (Player.alchemyTable, Player.adjWater, Player.adjHoney, Player.adjLava, Player.adjShimmer) = environment;
         }
